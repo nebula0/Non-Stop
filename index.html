@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Non-stop</title>
-<meta name="claude:search" content="Non-stop:逐段閱讀論文或簡報的專注練習工具。每段先限時閱讀,接著看著原文、用自己的話回答 Claude 依費曼學習法出的問題;一停筆就像 Dangerous Writing App 一樣文字會被清空。看不懂時可以直接問 Claude。可選略讀、正常、精讀,控制分段大小與追問次數,每段都有分數與回饋,最後給總分與專注度。">
+<meta name="claude:search" content="Non-stop:逐段閱讀論文或簡報的專注練習工具。每段先限時閱讀,接著看著原文、用自己的話回答 Claude 依費曼學習法出的問題;一停筆就像 Dangerous Writing App 一樣文字會被清空。看不懂時可以直接問 Claude。可選略讀、正常、精讀,控制分段大小與追問次數,每段都有分數與回饋,最後給總分與專注度。每份的問答會留在這個瀏覽器,也可以下載成 Markdown。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@400;600&family=Schibsted+Grotesk:wght@600;800&display=swap" rel="stylesheet">
@@ -55,6 +55,11 @@ textarea{width:100%;border:2px solid var(--line);border-radius:12px;background:v
 .seg button+button{border-left:2px solid var(--ink)}
 .seg button[aria-checked=true]{background:var(--ink);color:var(--bg)}
 #start{font-size:18px;padding:12px 30px}
+.rt{margin:14px 0 4px}.rt>b{flex:1 1 100%}
+.rt button{padding:6px 14px;border-color:var(--line);font-weight:500}
+.rt button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700}
+.rt input{width:92px;min-height:44px;border:2px solid var(--line);border-radius:10px;background:var(--bg);padding:6px 10px;font-size:16px}
+.rec{border-top:1px solid var(--line);padding:12px 0;display:grid;gap:4px}.rec b{overflow-wrap:anywhere}.rec button{min-height:40px;padding:4px 14px;border-width:1.5px}
 .status{margin-top:14px;font-size:14px;color:var(--mute)}
 .status.bad{color:var(--red);font-weight:700}
 .tbar{position:sticky;top:0;height:8px;background:var(--line);z-index:2}
@@ -168,7 +173,7 @@ p.text.gone{opacity:0;filter:blur(6px)}
 <header>
   <div class="brand">Non-<b>stop</b></div>
   <div id="pips" aria-hidden="true"></div>
-  <button id="quit" hidden>提早結束</button>
+  <button id="quit" hidden>結束整份</button>
 </header>
 <main id="main"></main>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -179,6 +184,8 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const now=()=>performance.now();
 const KEY='feynman-read-v1';
 const READ=30, GRACE=8, VGRACE=15;
+const RMIN=5, RMAX=1800, RPRE=[[0,'自動'],[30,'30 秒'],[60,'1 分'],[120,'2 分'],[180,'3 分'],[300,'5 分']]; // S.read: seconds per chunk, 0 = auto
+const okRead=v=>Number.isInteger(v)&&(v===0||v>=RMIN&&v<=RMAX);
 const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFW='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const JSZ='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
@@ -199,16 +206,22 @@ const SAMPLE=`多數學生複習時會重讀課本或畫重點,因為讀第二�
 
 不過,難度必須在可以克服的範圍內。如果材料完全沒讀懂,硬要回想只會帶來挫折與錯誤的記憶。所以實務上常搭配回饋:回想之後對照原文,找出遺漏或誤解,再試一次。費曼學習法的流程——讀、用自己的話解釋、找出卡住的地方、回頭補齊——本質上就是「檢索加回饋」的循環。`;
 
-const blank=()=>({phase:'setup',depth:'normal',title:'',text:'',file:null,blocks:null,perPage:false,layout:null,chunks:[],verdict:null,recall:null,prior:null,bg:null,work:0,brk:true,idx:0,res:[],wipes:0,lapses:0,away:0,spent:0,chat:{},expl:{},explain:true,voice:false,...prefs()});
+const blank=()=>({phase:'setup',depth:'normal',title:'',text:'',file:null,blocks:null,perPage:false,layout:null,chunks:[],verdict:null,recall:null,prior:null,bg:null,work:0,brk:true,idx:0,res:[],wipes:0,lapses:0,away:0,spent:0,chat:{},expl:{},explain:true,voice:false,read:0,...prefs()});
 let S=blank();
 let PDF=null, T=null, W=null, qp={}, gradeCtl=null, quitArm=-1e9;
 const D=()=>DEPTH[S.depth];
 
 /* ---------- storage ---------- */
-function prefs(){try{const o=JSON.parse(localStorage.getItem('feynman-read-prefs')||'{}');return{...(DEPTH[o.depth]?{depth:o.depth}:{}),...(typeof o.explain==='boolean'?{explain:o.explain}:{}),...(typeof o.voice==='boolean'?{voice:o.voice}:{}),...(typeof o.brk==='boolean'?{brk:o.brk}:{})}}catch{return{}}}
-function savePrefs(){try{localStorage.setItem('feynman-read-prefs',JSON.stringify({depth:S.depth,explain:S.explain,voice:S.voice,brk:S.brk}))}catch{}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}}
-function loadSaved(){try{const o=JSON.parse(localStorage.getItem(KEY)||'null');return o&&o.chunks?.length&&!['setup','done'].includes(o.phase)?o:null}catch{return null}}
+function prefs(){try{const o=JSON.parse(localStorage.getItem('feynman-read-prefs')||'{}');return{...(DEPTH[o.depth]?{depth:o.depth}:{}),...(typeof o.explain==='boolean'?{explain:o.explain}:{}),...(typeof o.voice==='boolean'?{voice:o.voice}:{}),...(typeof o.brk==='boolean'?{brk:o.brk}:{}),...(okRead(o.read)?{read:o.read}:{})}}catch{return{}}}
+function savePrefs(){try{localStorage.setItem('feynman-read-prefs',JSON.stringify({depth:S.depth,explain:S.explain,voice:S.voice,brk:S.brk,read:S.read}))}catch{}}
+function save(){record(S);try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}}
+// ended early: some chunk, or a pending follow-up, is still unanswered
+function unfinished(o){
+  if(!o?.chunks?.length)return false;
+  const r=o.res?.[o.idx],n=r?.rounds?.length||0;
+  return o.idx<o.chunks.length-1||(!n&&!r?.skip)||(n>0&&n<=DEPTH[o.depth].fu&&!!r.rounds[n-1].follow_up);
+}
+function loadSaved(){try{const o=JSON.parse(localStorage.getItem(KEY)||'null');return o&&o.chunks?.length&&o.phase!=='setup'&&(o.phase!=='done'||unfinished(o))?o:null}catch{return null}}
 
 /* ---------- Claude (inside the Claude app, on the viewer's own account) ---------- */
 let AI=null, aiState='wait';
@@ -483,7 +496,7 @@ function skimChunks(target){
   }
   return out;
 }
-const readSec=i=>{const c=S.chunks[i];if(!c?.stage)return READ;return clamp(Math.round(units(c.t)/10)+10*(c.figs?.length||0),30,90)};
+const readSec=i=>{if(S.read)return S.read;const c=S.chunks[i];if(!c?.stage)return READ;return clamp(Math.round(units(c.t)/10)+10*(c.figs?.length||0),30,90)};
 const stageTag=c=>c?.stage?'・'+STAGES[c.stage]:'';
 
 /* ---------- prompts ---------- */
@@ -608,22 +621,35 @@ function renderSetup(){
   const saved=loadSaved();
   $('#main').innerHTML=`<div class="wrap narrow">
   <h1>讀完就闔上,<span class="mark">講給自己聽</span></h1>
-  <p class="lede">每段先讀 ${READ} 秒,再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打字不能停,停 ${GRACE} 秒文字就清空(語音模式 ${VGRACE} 秒)。只能往前,不能跳段。</p>
+  <p class="lede">每段先限時閱讀,再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打字不能停,停 ${GRACE} 秒文字就清空(語音模式 ${VGRACE} 秒)。只能往前,不能跳段。</p>
   ${saved?`<div class="file"><b>上次讀到:${esc(saved.title||'未命名')}・第 ${saved.idx+1}/${saved.chunks.length} 段</b>${saved.file?.kind==='pdf'?`<button id="resume" class="ink">繼續</button><button id="repdf">重新選 PDF 繼續</button><input id="fi2" type="file" accept=".pdf,application/pdf" hidden>`:'<button id="resume" class="ink">繼續</button>'}<button id="drop" class="ghost">捨棄</button></div>`:''}
   ${S.file?`<div class="file"><b>${esc(S.file.name)}</b><span class="small">${esc(S.file.info)}</span><button id="rmfile" class="ghost">移除</button></div>`
    :`<textarea id="src" spellcheck="false" placeholder="貼上論文內文,或把 PDF/PPTX 拖進來。段落之間空一行。">${esc(S.text)}</textarea>`}
   <div class="row" style="margin-top:8px"><button id="pick">選 PDF / PPTX / TXT</button>${S.file?'':'<button id="demo" class="ghost">放範例試試</button>'}<span class="small" id="busy"></span><input id="fi" type="file" accept=".pdf,.pptx,.txt,.md,application/pdf" hidden></div>
   <div class="seg" role="radiogroup" aria-label="閱讀深度">${Object.entries(DEPTH).map(([k,d])=>`<button role="radio" data-k="${k}" aria-checked="${S.depth===k}">${d.name}</button>`).join('')}</div>
   <p class="small" id="dds">${D().ds}</p>
+  <div class="row rt" role="group" aria-label="每段閱讀時間"><b>每段先讀多久</b>${RPRE.map(([v,n])=>`<button data-r="${v}">${n}</button>`).join('')}<label class="row">自訂 <input id="rs" type="number" inputmode="numeric" min="${RMIN}" max="${RMAX}" step="5"> 秒</label></div>
+  <p class="small" id="rds"></p>
   <label class="row chk"><input id="exo" type="checkbox" ${S.explain?'checked':''}> 每段附上 Claude 的解釋(Opus,中文簡明寫法)</label>
   <label class="row chk"><input id="vo0" type="checkbox" ${S.voice?'checked':''}> 語音模式:用系統聽寫回答,自動轉繁體並校正術語</label>
   <label class="row chk"><input id="bk0" type="checkbox" ${S.brk?'checked':''}> 每專心 20 分鐘,休息 60 秒(不離開頁面)</label>
   <div class="row" style="margin-top:18px"><button id="start" class="go">開始閱讀</button><span id="est"></span></div>
   <p class="status" id="st"></p>
+  <div id="recs" hidden></div>
   </div>`;
   const on=(id,ev,fn)=>{const el=$(id);if(el)el.addEventListener(ev,fn)};
   on('#src','input',e=>{S.text=e.target.value;S.prior=null;updEst()});
   document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{S.depth=b.dataset.k;document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-checked',x===b));$('#dds').textContent=D().ds;savePrefs();updEst()});
+  const showRead=typing=>{
+    document.querySelectorAll('.rt button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.r===S.read));
+    if(!typing)$('#rs').value=S.read||'';
+    $('#rds').textContent=S.read?`每段都讀 ${S.read} 秒,讀的時候還是可以按 +15 秒或提早讀完`:`自動:每段 ${READ} 秒;論文略讀依長度 30 到 90 秒`;
+  };
+  const setRead=(v,typing)=>{S.read=v;savePrefs();showRead(typing);updEst()};
+  document.querySelectorAll('.rt button').forEach(b=>b.onclick=()=>setRead(+b.dataset.r));
+  on('#rs','input',e=>{const v=Math.round(+e.target.value);if(e.target.value===''||v>=RMIN&&v<=RMAX)setRead(e.target.value===''?0:v,true);else $('#rds').textContent=`請填 ${RMIN} 到 ${RMAX} 秒`});
+  on('#rs','change',e=>{const v=Math.round(+e.target.value);setRead(e.target.value===''?0:clamp(v,RMIN,RMAX))});
+  showRead();showRecs();
   on('#exo','change',e=>{S.explain=e.target.checked;savePrefs()});
   on('#bk0','change',e=>{S.brk=e.target.checked;savePrefs()});
   on('#vo0','change',e=>{S.voice=e.target.checked;savePrefs();if(S.voice)loadCC().catch(()=>{})});
@@ -636,10 +662,10 @@ function renderSetup(){
   m.ondrop=e=>{e.preventDefault();$('#src')?.classList.remove('over');const f=e.dataTransfer.files[0];f&&S.phase==='setup'&&loadFile(f)};
   on('#rmfile','click',()=>{S.prior=null;S.file=null;S.blocks=null;S.layout=null;PDF=null;renderSetup()});
   on('#start','click',start);
-  on('#resume','click',()=>{Object.assign(S,saved);PDF=null;resume()});
+  on('#resume','click',()=>{Object.assign(S,saved,{read:S.read});PDF=null;resume()});
   on('#repdf','click',()=>$('#fi2').click());
   on('#fi2','change',async e=>{const f=e.target.files[0];if(!f)return;
-    try{const doc=await openPdf(f);if(f.name!==saved.file.name)toast('檔名和上次不同,頁面圖可能對不上。');Object.assign(S,saved);PDF=doc;resume()}
+    try{const doc=await openPdf(f);if(f.name!==saved.file.name)toast('檔名和上次不同,頁面圖可能對不上。');Object.assign(S,saved,{read:S.read});PDF=doc;resume()}
     catch(err){console.error(err);toast('讀取檔案失敗:'+(err.message||err));busy('')}});
   on('#drop','click',()=>{try{localStorage.removeItem(KEY)}catch{};renderSetup()});
   updEst();
@@ -647,7 +673,7 @@ function renderSetup(){
 function updEst(){
   const el=$('#est');if(!el)return;
   const n=buildChunks().length,d=D();
-  const per=(S.depth==='skim'&&S.layout?60:READ)+(d.early+d.write)/2+12+d.fu*(d.fuP??.6)*(d.fuWrite+d.reread+12);
+  const per=(S.read||(S.depth==='skim'&&S.layout?60:READ))+(d.early+d.write)/2+12+d.fu*(d.fuP??.6)*(d.fuWrite+d.reread+12);
   el.textContent=n?`共 ${n} 段・約 ${Math.max(1,Math.round(n*per/60))} 分鐘`:'';
   updStatus();
 }
@@ -1017,7 +1043,7 @@ function errBox(where,e,retry){
 async function start(){
   S.chunks=buildChunks();if(!S.chunks.length)return;
   if(!S.title)S.title=(S.text.trim().split('\n')[0]||'').slice(0,30);
-  S.verdict=null;S.recall=null;S.work=0;S.idx=0;S.res=[];S.wipes=0;S.lapses=0;S.away=0;S.spent=0;S.chat={};S.expl={};qp={};ep={};
+  S.rid=Date.now();S.verdict=null;S.recall=null;S.work=0;S.idx=0;S.res=[];S.wipes=0;S.lapses=0;S.away=0;S.spent=0;S.chat={};S.expl={};qp={};ep={};
   if(!S.file){S.blocks=null;S.layout=null}
   if(S.bg?.key!==bgKey()){S.bg=null;bgP=null}
   ensureBg();
@@ -1034,7 +1060,7 @@ async function resume(){
   if(S.phase==='break'||S.phase==='warm')goWarm();
   else if(S.phase==='rfb'&&S.recall?.score!=null)goRecallFb();
   else if(S.phase==='rgrade'&&S.recall)goRecallGrade(S.recall.a||'',!!S.recall.voice,S.recall.raw??S.recall.a??'');
-  else if(FIN.includes(S.phase)){S.recall=null;goRecall()}
+  else if(FIN.includes(S.phase)&&!(S.phase==='done'&&unfinished(S))){S.recall=null;goRecall()}
   else if(S.res[S.idx]?.rounds?.length)goFb();else goRead(readSec(S.idx));
 }
 const slideMode=c=>!!(PDF&&S.perPage&&c.pages?.length);
@@ -1507,6 +1533,55 @@ function bindAppeal(i,x,left){
   };
 }
 
+/* ---------- records: every reading's questions and answers, kept in this browser (IndexedDB) ---------- */
+const avgOf=o=>{const v=(o.res||[]).map(chunkScore).filter(x=>x!=null);return v.length?Math.round(v.reduce((a,b)=>a+b,0)/v.length):0};
+const focusOf=o=>Math.max(0,100-8*o.wipes-4*o.lapses-6*o.away);
+function buildMd(o){
+    const vd=o.verdict?.v||o.verdict?.why?`## 篩選卡\n判斷:${(VERDICT.find(x=>x[0]===o.verdict.v)||[,'(未選)'])[1]}\n理由:${o.verdict.why||'(未填)'}\n\n`:'';
+    const rc=o.recall?.score!=null?`## 閉卷回想(${o.recall.score} 分)\n${o.recall.a||'(空白)'}\n\n> ${o.recall.feedback}${o.recall.missed?.length?'\n> 漏掉:'+o.recall.missed.join(';'):''}${o.recall.wrong?.length?'\n> 記錯:'+o.recall.wrong.join(';'):''}\n\n`:'';
+    const pv=o.prior&&o.depth!=='skim'?`接續略讀${o.prior.why?'・精讀理由:'+o.prior.why:''}\n\n`:'';
+    const bgmd=o.bg?.text?`## 背景卡\n${o.bg.text}\n\n`:'';
+    return `# ${o.title||'閱讀筆記'}\n深度:${DEPTH[o.depth].name}・${new Date(o.rid||Date.now()).toLocaleDateString("sv")}・理解 ${avgOf(o)}・專注 ${focusOf(o)}${o.recall?.score!=null?'・閉卷回想 '+o.recall.score:''}\n\n`+pv+vd+rc+bgmd+o.res.map((r,k)=>r?.rounds?.length?`## 第 ${k+1} 段${stageTag(o.chunks[k])}(${chunkScore(r)} 分)\n`+r.rounds.map(x=>`**Q:** ${x.q}\n\n${x.a||'(空白)'}\n\n> ${x.feedback}${x.gap?'\n> 缺口:'+x.gap:''}${x.appeal?`\n> 申訴:${x.appeal.reason}\n> 回覆:${x.appeal.reply}`:''}`).join('\n\n')+`\n\n要點:\n${(r.points||[]).map(p=>'- '+p).join('\n')}\n`+(o.expl?.[k]?.text?`\n**Claude 的解釋:**\n\n${stripSvg(o.expl[k].text)}\n`:'')+(o.chat?.[k]||[]).filter(m=>m.a).map(m=>`\n**問 Claude:** ${m.q}\n\n${m.a}\n`).join(''):'').join('\n');
+}
+let recP=Promise.resolve(),recBad=false;
+const inStore=(mode,fn)=>idb().then(db=>new Promise((ok,no)=>{const t=db.transaction('f',mode),q=fn(t.objectStore('f'));t.oncomplete=()=>{db.close();ok(q?.result)};t.onerror=t.onabort=()=>{db.close();no(t.error)}}));
+function record(o){
+  if(!o.res?.some(r=>r?.rounds?.length))return;
+  if(!o.rid)o.rid=Date.now();
+  const v={id:o.rid,title:o.title||'未命名',depth:DEPTH[o.depth].name,avg:avgOf(o),n:o.res.filter(r=>r?.rounds?.length).length,total:o.chunks.length-o.res.filter(r=>r?.skip).length,md:buildMd(o)};
+  recP=recP.then(()=>inStore('readwrite',st=>st.put(v,'rec:'+v.id))).catch(e=>{console.error(e);if(!recBad){recBad=true;toast('這個瀏覽器存不了紀錄,讀完請下載筆記。')}});
+}
+const allRecs=()=>recP.then(()=>inStore('readonly',st=>st.getAll(IDBKeyRange.bound('rec:','rec:\uffff')))).then(a=>a.sort((x,y)=>y.id-x.id));
+let DL=null;
+const dlReady=(async()=>{try{DL=(await window.claude?.use?.('downloads'))||null}catch{DL=null}document.querySelectorAll('[data-dl]').forEach(b=>b.hidden=!DL)})();
+const recDay=id=>new Date(id).toLocaleDateString('sv');
+function saveMd(md,title,id){
+  const name=`${recDay(id||Date.now())} ${title||'閱讀筆記'}`.replace(/[\\/:*?"<>|#^\[\]\n]+/g,' ').slice(0,70).trim()+' Non-stop.md';
+  DL?.save({filename:name,data:md}).then(()=>toast('已下載'),e=>{if(e?.code!=='declined')toast(e?.code==='rate_limited'?'下載太頻繁,等一下再按。':'這裡不能下載,請改用複製。')});
+}
+async function copyMd(md){try{await navigator.clipboard.writeText(md);toast('已複製成 Markdown')}catch{toast('不能自動複製,請選取文字手動複製')}}
+function viewRec(x){
+  $('.ov')?.remove();
+  const o=document.createElement('div');o.className='ov';o.setAttribute('role','dialog');o.setAttribute('aria-label','閱讀紀錄');
+  o.innerHTML=`<button class="ink" id="ovx">關閉</button><div class="narrow" style="margin:0 auto"><div class="row"><button id="rvc">複製</button><button id="rvd" data-dl ${DL?'':'hidden'}>下載 .md</button></div><div class="ext" id="rvt" style="margin-top:16px;overflow-wrap:anywhere"></div></div>`;
+  document.body.append(o);$('#rvt').textContent=x.md;math($('#rvt'));
+  $('#rvc').onclick=()=>copyMd(x.md);$('#rvd').onclick=()=>saveMd(x.md,x.title,x.id);
+  $('#ovx').onclick=()=>o.remove();$('#ovx').focus();
+}
+async function showRecs(){
+  let a;try{a=await allRecs()}catch(e){console.error(e);return}
+  const box=$('#recs');if(!box)return;
+  box.hidden=!a.length;if(!a.length)return;
+  const open=box.querySelector('details')?.open;
+  box.innerHTML=`<details class="ex" ${open?'open':''}><summary>讀過的紀錄(${a.length})</summary><p class="small">問題、你的回答和回饋都存在這個瀏覽器裡。清除瀏覽資料會一起刪掉,重要的請下載。</p>${a.map((x,k)=>`<div class="rec"><b>${esc(x.title)}</b><span class="small">${recDay(x.id)}・${esc(x.depth)}・答了 ${x.n}/${x.total} 段・${x.avg} 分</span><span class="row"><button data-v="${k}">看</button><button data-d="${k}" data-dl ${DL?'':'hidden'}>下載</button><button class="ghost" data-x="${k}">刪除</button></span></div>`).join('')}</details>`;
+  box.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>viewRec(a[+b.dataset.v]));
+  box.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const x=a[+b.dataset.d];saveMd(x.md,x.title,x.id)});
+  box.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{
+    if(!b.dataset.arm){b.dataset.arm=1;b.textContent='確定刪除?';setTimeout(()=>{delete b.dataset.arm;b.textContent='刪除'},3000);return}
+    recP=recP.then(()=>inStore('readwrite',st=>st.delete('rec:'+a[+b.dataset.x].id))).catch(e=>console.error(e));showRecs();
+  });
+}
+
 const VERDICT=[['deep','值得精讀'],['later','之後再看'],['no','不相關']];
 function goDone(){
   chatCtl?.abort();stopExpl();
@@ -1519,6 +1594,7 @@ function goDone(){
   const gaps=S.res.map((r,k)=>({k,g:r?.rounds?.map(x=>x.gap).filter(Boolean).pop()})).filter(o=>o.g);
   $('#main').innerHTML=`<div class="wrap">
    <h1>${sc.length<S.chunks.length-skips?`讀了 ${sc.length} / ${S.chunks.length-skips} 段`:'整份讀完了'}</h1>
+   ${unfinished(S)?`<div class="file"><b>停在第 ${S.idx+1} / ${S.chunks.length} 段,還沒讀完</b><button id="goon" class="go">繼續剛剛的進度 →</button></div>`:''}
    <div class="big">
     <div><small>理解分數</small><span class="num" style="${avg<60?'color:var(--red)':''}">${avg}</span></div>
     <div><small>專注度</small><span class="num">${focus}</span></div>
@@ -1535,8 +1611,8 @@ function goDone(){
     <section><h2>每段分數</h2><div class="bars">${S.chunks.map((c,k)=>{const v=chunkScore(S.res[k]);return `<div class="br"><span class="small">${k+1}</span><div class="t">${v==null?'':`<i class="${v<60?'lo':''}" style="width:${v}%"></i>`}<span>${esc(S.res[k]?.skip?'不出題:'+S.res[k].reason:(c.t||'(頁面圖)').slice(0,60))}</span></div><span class="num">${v??(S.res[k]?.skip?'略':'—')}</span></div>`}).join('')}</div></section>
     <section><h2>最該回頭看的地方</h2>${gaps.length?`<ul class="pts">${gaps.map(o=>`<li><b>第 ${o.k+1} 段</b>:${esc(o.g)}</li>`).join('')}</ul>`:'<p>沒有明顯的缺口。</p>'}
      <p class="small">專注度 = 100 − 8×被清空 − 4×停筆沒字 − 6×切走視窗</p>
-     <div class="row" style="margin-top:16px"><button id="cp" class="ink">複製筆記</button><button id="again">同一份再讀一次</button><button id="new" class="go">讀新的一份</button></div>
-     <div id="cpo"></div>
+     <div class="row" style="margin-top:16px"><button id="dl" class="ink" data-dl ${DL?'':'hidden'}>下載筆記 .md</button><button id="cp">複製筆記</button><button id="again">同一份再讀一次</button><button id="new" class="go">讀新的一份</button></div>
+     <p class="small" style="margin-top:10px">這份問答已自動存在這個瀏覽器,首頁的「讀過的紀錄」可以再看。</p><div id="cpo"></div>
     </section>
    </div></div>`;
   mathAll();
@@ -1546,15 +1622,13 @@ function goDone(){
     $('#todeep').onclick=toDeep;
     $('#vwhy').oninput=e=>{S.verdict={...S.verdict,why:e.target.value};save()};
   }
+  $('#dl').onclick=()=>saveMd(buildMd(S),S.title,S.rid);
   $('#cp').onclick=async()=>{
-    const vd=S.verdict?.v||S.verdict?.why?`## 篩選卡\n判斷:${(VERDICT.find(x=>x[0]===S.verdict.v)||[,'(未選)'])[1]}\n理由:${S.verdict.why||'(未填)'}\n\n`:'';
-    const rc=S.recall?.score!=null?`## 閉卷回想(${S.recall.score} 分)\n${S.recall.a||'(空白)'}\n\n> ${S.recall.feedback}${S.recall.missed?.length?'\n> 漏掉:'+S.recall.missed.join(';'):''}${S.recall.wrong?.length?'\n> 記錯:'+S.recall.wrong.join(';'):''}\n\n`:'';
-    const pv=S.prior&&S.depth!=='skim'?`接續略讀${S.prior.why?'・精讀理由:'+S.prior.why:''}\n\n`:'';
-    const bgmd=S.bg?.text?`## 背景卡\n${S.bg.text}\n\n`:'';
-    const md=`# ${S.title||'閱讀筆記'}\n深度:${D().name}・理解 ${avg}・專注 ${focus}${S.recall?.score!=null?'・閉卷回想 '+S.recall.score:''}\n\n`+pv+vd+rc+bgmd+S.res.map((r,k)=>r?.rounds?.length?`## 第 ${k+1} 段${stageTag(S.chunks[k])}(${chunkScore(r)} 分)\n`+r.rounds.map(x=>`**Q:** ${x.q}\n\n${x.a||'(空白)'}\n\n> ${x.feedback}${x.gap?'\n> 缺口:'+x.gap:''}${x.appeal?`\n> 申訴:${x.appeal.reason}\n> 回覆:${x.appeal.reply}`:''}`).join('\n\n')+`\n\n要點:\n${(r.points||[]).map(p=>'- '+p).join('\n')}\n`+(S.expl?.[k]?.text?`\n**Claude 的解釋:**\n\n${stripSvg(S.expl[k].text)}\n`:'')+(S.chat?.[k]||[]).filter(m=>m.a).map(m=>`\n**問 Claude:** ${m.q}\n\n${m.a}\n`).join(''):'').join('\n');
+    const md=buildMd(S);
     try{await navigator.clipboard.writeText(md);toast('已複製成 Markdown')}
     catch{$('#cpo').innerHTML='<textarea id="copyout" readonly></textarea>';$('#copyout').value=md;$('#copyout').select();toast('請從下方框框手動複製')}
   };
+  if($('#goon'))$('#goon').onclick=resume;
   $('#again').onclick=start;
   $('#new').onclick=()=>{try{localStorage.removeItem(KEY)}catch{};S=blank();PDF=null;renderSetup()};
 }
@@ -1817,13 +1891,15 @@ document.addEventListener('keydown',e=>{
 });
 $('#quit').onclick=()=>{
   const b=$('#quit');
-  if(now()-quitArm<3000){b.textContent='提早結束';goDone();return}
-  quitArm=now();b.textContent='再按一次確認';setTimeout(()=>{b.textContent='提早結束'},3000);
+  if(now()-quitArm<3000){b.textContent='結束整份';goDone();return}
+  quitArm=now();b.textContent='再按一次,結束整份';setTimeout(()=>{b.textContent='結束整份'},3000);
 };
 
 /* ---------- boot ---------- */
 function boot(data){
+  try{const o=JSON.parse(localStorage.getItem(KEY)||'null');if(o?.chunks?.length&&DEPTH[o.depth]&&!o.rid){record(o);if(o.rid){localStorage.setItem(KEY,JSON.stringify(o));if(data&&data.chunks&&!data.rid)data.rid=o.rid}}}catch(e){console.error(e)}
   if(data?.chunks?.length&&['read','write','grade','fb','prep','recall','rgrade','rfb','break','warm'].includes(data.phase)){Object.assign(S,data);resume();return}
+  if(data?.phase==='done'&&unfinished(data)){Object.assign(S,data);goDone();return}
   renderSetup();
 }
 window.claude?.hot?.snapshot?.(()=>S);
