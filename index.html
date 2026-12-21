@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Non-stop</title>
-<meta name="claude:search" content="Non-stop:逐段閱讀論文或簡報的專注練習工具。每段先限時閱讀,接著看著原文、用自己的話回答 Claude 依費曼學習法出的問題;一停筆就像 Dangerous Writing App 一樣文字會被清空。看不懂時可以直接問 Claude。可選略讀、正常、精讀,控制分段大小與追問次數,每段都有分數與回饋,最後給總分與專注度。每份的問答會留在這個瀏覽器,也可以下載成 Markdown。">
+<meta name="claude:search" content="Non-stop:逐段閱讀論文或簡報的專注練習工具。每段先限時閱讀,接著看著原文、用自己的話回答 Claude 依費曼學習法出的問題;一停筆就像 Dangerous Writing App 一樣文字會被清空。看不懂時可以直接問 Claude。可選略讀、正常、精讀,控制分段大小與追問次數,每段都有分數與回饋,最後給總分與專注度。首頁可以直接打開內附的 Markdown 講義,照標題分段,圖和圖說放在一起。每份的問答會留在這個瀏覽器,也會存到這個頁面的資料庫,可以下載成 Markdown。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@400;600&family=Schibsted+Grotesk:wght@600;800&display=swap" rel="stylesheet">
@@ -129,6 +129,10 @@ p.text.gone{opacity:0;filter:blur(6px)}
 .src .pages{margin-top:12px}
 [hidden]{display:none!important}
 .verdict{margin:8px 0 28px;max-width:760px}.verdict textarea{min-height:90px;margin-top:10px}
+.md{font-size:17px;line-height:1.85;overflow-wrap:anywhere}.md>:first-child{margin-top:0}.md h1,.md h2{font-size:23px;line-height:1.35;margin:0 0 12px}.md h3,.md h4{font-size:18px;margin:22px 0 8px}.md p{margin:0 0 14px}.md ul,.md ol{padding-inline-start:1.4em;margin:0 0 14px}.md li{margin-bottom:6px}
+.md img{display:block;width:100%;height:auto;background:#fff;border:1px solid var(--line);border-radius:8px;cursor:zoom-in}.md img:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.md table{border-collapse:collapse;display:block;overflow-x:auto;margin:0 0 14px;font-size:15px}.md th,.md td{border:1px solid var(--line);padding:6px 10px;text-align:start}.md .katex-display{overflow-x:auto;overflow-y:hidden;padding:2px 0}.md .refs{border-top:1px solid var(--line);margin-top:18px;padding-top:12px}.ovc img{display:block;margin:0 auto;width:min(100%,1300px);height:auto;background:#fff;border-radius:6px}
+.lec{display:grid;gap:8px;margin:0 0 18px}.lec h2{font-size:18px;margin:0}.lec button{text-align:start}
 .crop{cursor:zoom-in;margin-bottom:10px}
 .crop canvas,#mc canvas{display:block;max-width:100%;height:auto;background:#fff;border:1px solid var(--line);border-radius:6px;margin:0}
 .crop.cf{border-left:3px solid var(--red);padding-left:10px}
@@ -206,7 +210,7 @@ const SAMPLE=`多數學生複習時會重讀課本或畫重點,因為讀第二�
 
 不過,難度必須在可以克服的範圍內。如果材料完全沒讀懂,硬要回想只會帶來挫折與錯誤的記憶。所以實務上常搭配回饋:回想之後對照原文,找出遺漏或誤解,再試一次。費曼學習法的流程——讀、用自己的話解釋、找出卡住的地方、回頭補齊——本質上就是「檢索加回饋」的循環。`;
 
-const blank=()=>({phase:'setup',depth:'normal',title:'',text:'',file:null,blocks:null,perPage:false,layout:null,chunks:[],verdict:null,recall:null,prior:null,bg:null,work:0,brk:true,idx:0,res:[],wipes:0,lapses:0,away:0,spent:0,chat:{},expl:{},explain:true,voice:false,read:0,...prefs()});
+const blank=()=>({phase:'setup',depth:'normal',title:'',text:'',file:null,blocks:null,perPage:false,layout:null,chunks:[],verdict:null,recall:null,prior:null,bg:null,work:0,brk:true,idx:0,res:[],wipes:0,lapses:0,away:0,spent:0,chat:{},expl:{},md:false,unit:'',explain:true,voice:false,read:0,...prefs()});
 let S=blank();
 let PDF=null, T=null, W=null, qp={}, gradeCtl=null, quitArm=-1e9;
 const D=()=>DEPTH[S.depth];
@@ -271,10 +275,28 @@ function cropBlob(r){
 const CROP_NOTE=`
 
 另附本段在原文裡的裁切圖(和本段文字對應),以及本段提到的圖表。圖、表、公式都算本段內容:出題、列要點、評分時都要一起考慮;本段提到的圖表可以拿來出題,也要用它判斷學習者對圖表的解釋對不對。`;
-const imgNote=i=>cropMode(S.chunks[i]||{})?CROP_NOTE:IMG_NOTE;
+const MD_NOTE=`
+
+另附本段的圖,順序和原文裡出現的順序相同,圖說在原文裡。圖和公式都算本段內容:出題、列要點、評分時都要一起考慮;可以拿圖來出題,也要用它判斷學習者對圖的解釋對不對。`;
+const imgNote=i=>S.chunks[i]?.md?MD_NOTE:cropMode(S.chunks[i]||{})?CROP_NOTE:IMG_NOTE;
+function figBlob(src){
+  if(!blobCache.has(src))blobCache.set(src,(async()=>{
+    const f=await fetch(src);if(!f.ok)throw new Error(src+' '+f.status);
+    const im=await createImageBitmap(await f.blob()),k=Math.min(1,Math.sqrt(1.15e6/(im.width*im.height)));
+    const cv=document.createElement('canvas');cv.width=Math.round(im.width*k);cv.height=Math.round(im.height*k);
+    const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);ctx.drawImage(im,0,0,cv.width,cv.height);
+    return new Promise(res=>cv.toBlob(res,'image/jpeg',.9));
+  })().catch(e=>{console.error(e);blobCache.delete(src);return null}));
+  return blobCache.get(src);
+}
 async function pageImages(i){
-  if(!IMG||!PDF)return null;
   const c=S.chunks[i];
+  if(IMG&&c?.md){
+    const fs=[...(c.imgs||[]),...(c.refs||[]).map(f=>f.src)].slice(0,Math.max(1,Math.min(4,IMG.maxCount||1)));
+    const out=(await Promise.all(fs.map(figBlob))).filter(Boolean);
+    return out.length?out:null;
+  }
+  if(!IMG||!PDF)return null;
   if(c&&cropMode(c)){
     const rs=[...chunkRects(c),...chunkFigs(c)].slice(0,Math.max(1,Math.min(6,IMG.maxCount||1)));
     const out=(await Promise.all(rs.map(cropBlob))).filter(Boolean);
@@ -394,8 +416,120 @@ function makeChunks(blocks,target){
   if(cur){if(out.length&&cur.u<target*.3){const l=out[out.length-1];l.t=joinPiece(l.t,cur.t,true);l.u+=cur.u;cur.pages.forEach(p=>l.pages.includes(p)||l.pages.push(p));cur.segs.forEach(g=>addSeg(l,g))}else out.push(cur)}
   return out.map(c=>c.segs.length?{t:c.t,pages:c.pages,segs:c.segs}:{t:c.t,pages:c.pages});
 }
+/* ---------- Markdown lectures: cut at headings; a figure stays with its caption ---------- */
+const MDTAIL=/^(重點整理|自我檢查|答案|相關筆記|參考資料|參考文獻|references|改版紀錄)/i;
+const MDSRC=/^lectures\/[\w-]+\/[\w.-]+\.(png|jpe?g|webp|gif)$/i;
+const bare=h=>h.replace(/^[\d.]+\s*/,'').trim();
+const stripFm=t=>t.replace(/\r/g,'').replace(/^\uFEFF?---\n[\s\S]*?\n---\n/,'');
+const isMd=t=>(stripFm(t).match(/^#{1,3}\s+\S/gm)||[]).length>=2;
+const imgsOf=t=>[...t.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map(m=>m[1]).filter(x=>MDSRC.test(x));
+const mdUnits=t=>units(t.replace(/!\[[^\]]*\]\([^)]*\)/g,''));
+function mdSections(text){
+  const out=[{h2:'',head:'',body:[]}];let h2='',fence=false,disp=false;
+  for(const l of stripFm(text).split('\n')){
+    if(/^\s*(```|~~~)/.test(l))fence=!fence;
+    const m=!fence&&!disp&&l.match(/^(#{1,6})\s+(.+?)\s*$/);
+    if(!fence&&(l.match(/\$\$/g)||[]).length%2)disp=!disp;
+    if(m&&m[1].length<=3){if(m[1].length<=2)h2=m[1].length===2?m[2]:'';out.push({h2,head:l,body:[]})}
+    else out[out.length-1].body.push(l);
+  }
+  return out;
+}
+// paragraphs, with figure + caption (and a line ending in a colon + what it introduces) kept whole
+function mdAtoms(lines){
+  const ps=[];let cur=[],fence=false,disp=false;
+  const flush=()=>{if(cur.join('').trim())ps.push(cur.join('\n').replace(/^\n+|\s+$/g,''));cur=[]};
+  for(const l of lines){
+    if(!l.trim()&&!fence&&!disp){flush();continue}
+    if(/^\s*(```|~~~)/.test(l))fence=!fence;
+    if(!fence&&(l.match(/\$\$/g)||[]).length%2)disp=!disp;
+    cur.push(l);
+  }
+  flush();
+  const out=[];
+  for(const p of ps){
+    if(/^\s*(---+|\*\*\*+)\s*$/.test(p))continue;
+    const last=out[out.length-1];
+    const cap=last&&/!\[[^\]]*\]\([^)]*\)\s*$/.test(last)&&/^\s*[*_]*(圖|表|Fig|Table)/i.test(p);
+    if(last&&(cap||/[:：]\s*[*_]*$/.test(last)))out[out.length-1]=last+'\n\n'+p;else out.push(p);
+  }
+  return out;
+}
+function chunkMd(text,target){
+  const secs=mdSections(text).filter(s=>!MDTAIL.test(bare(s.h2))&&(s.head||s.body.join('').trim()));
+  const pieces=[];
+  for(const s of secs){
+    const at=mdAtoms(s.body),tot=at.reduce((a,x)=>a+mdUnits(x),0),n=tot>target*1.6?Math.ceil(tot/(target*1.15)):1;
+    let cur={h2:s.h2,t:s.head,u:0},left=tot,k=n;
+    for(const x of at){
+      const u=mdUnits(x);
+      if(k>1&&cur.u&&cur.u+u/2>left/k){pieces.push(cur);left-=cur.u;k--;cur={h2:s.h2,t:'',u:0}}
+      cur.t+=(cur.t?'\n\n':'')+x;cur.u+=u;
+    }
+    if(cur.t)pieces.push(cur);
+  }
+  const out=[];
+  for(const p of pieces){
+    const l=out[out.length-1];
+    // same chapter: fill up to the target; the part before the first chapter joins the first one
+    if(l&&((l.h2===p.h2&&(l.u+p.u<=target*1.3||l.u<target*.25||p.u<target*.25))||(!l.h2&&l.u<target*.6))){l.t+='\n\n'+p.t;l.u+=p.u;l.h2=p.h2||l.h2}
+    else out.push({...p});
+  }
+  // figures by number, so a chunk that talks about a figure from another chunk still shows it
+  const figs=[];
+  for(const p of out)for(const m of p.t.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)\s*\n+\s*[*_]*圖\s*(\d+[a-z]?)/g))if(MDSRC.test(m[1]))figs.push({src:m[1],n:m[2]});
+  return out.filter(p=>p.u>=8||imgsOf(p.t).length).map(p=>{
+    const imgs=imgsOf(p.t),refs=[];
+    for(const m of p.t.matchAll(/圖\s*(\d+[a-z]?)/g)){
+      const f=figs.find(f=>f.n===m[1])||figs.find(f=>f.n===m[1].replace(/[a-z]$/,''));
+      if(f&&!imgs.includes(f.src)&&!refs.some(x=>x.src===f.src))refs.push(f);
+    }
+    return{t:p.t,pages:[],md:true,sec:p.h2,imgs,refs:refs.slice(0,2)};
+  });
+}
+const mdTail=text=>mdSections(text).filter(s=>/^(重點整理|自我檢查|答案)/.test(bare(s.h2))).map(s=>s.head+'\n'+s.body.join('\n')).join('\n\n').trim();
+const MARKED='https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js',PURIFY='https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js';
+async function renderMd(el,text,refs){
+  if(!el)return;
+  el.textContent=text;
+  try{await Promise.all([loadScript(MARKED),loadScript(PURIFY)])}catch(e){console.error(e);math(el);return}
+  if(!el.isConnected)return;
+  // math goes through Markdown as private-use tokens, so _ and * inside it are left alone
+  const M=[],tok=x=>'\uE000'+(M.push(x)-1)+'\uE001';
+  const src=text.replace(/\$\$[\s\S]+?\$\$/g,tok).replace(/\$(?!\s)[^$\n]+?\$/g,tok)
+    .replace(/!\[\[([^\]]+)\]\]/g,'(這張圖不在檔案裡:$1)').replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,(m,a,b)=>b||a)
+    .replace(/\*\*(?=\S)([^*\n]+?)\*\*/g,'<strong>$1</strong>');
+  const f=DOMPurify.sanitize(marked.parse(src,{async:false}),{RETURN_DOM_FRAGMENT:true,FORBID_TAGS:['style','form','input','button','textarea','select','video','audio','iframe'],FORBID_ATTR:['style','color','bgcolor']});
+  const w=document.createTreeWalker(f,NodeFilter.SHOW_TEXT),ns=[];while(w.nextNode())ns.push(w.currentNode);
+  for(const n of ns)n.data=n.data.replace(/\uE000(\d+)\uE001/g,(m,k)=>M[k]??'');
+  const zoom=im=>{im.tabIndex=0;im.setAttribute('role','button');im.setAttribute('aria-label','放大這張圖');im.onclick=()=>{const b=new Image();b.src=im.src;b.alt=im.alt;openOv().append(b)};im.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();im.click()}}};
+  f.querySelectorAll('img').forEach(im=>{const u=im.getAttribute('src')||'';if(!MDSRC.test(u)){im.replaceWith('(這張圖不在檔案裡)');return}zoom(im)});
+  el.replaceChildren(f);
+  if(refs?.length){
+    const d=document.createElement('div');d.className='refs';
+    for(const r of refs){const p=document.createElement('p');p.className='small';p.textContent='前後段的圖 '+r.n+'(本段有提到)';const im=new Image();im.src=r.src;im.alt='圖 '+r.n;zoom(im);d.append(p,im)}
+    el.append(d);
+  }
+  math(el);
+}
+let LECS=[];
+fetch('lectures/index.json').then(r=>r.ok?r.json():[]).then(a=>{LECS=Array.isArray(a)?a:[];showLecs()}).catch(()=>{});
+function showLecs(){
+  const box=$('#lecs');if(!box)return;box.hidden=!LECS.length;if(!LECS.length)return;
+  box.innerHTML='<h2>我的講義</h2>'+LECS.map((l,k)=>`<button data-l="${k}">${esc(l.title)}</button>`).join('');
+  box.querySelectorAll('[data-l]').forEach(b=>b.onclick=async()=>{
+    const l=LECS[+b.dataset.l];b.disabled=true;
+    try{const r=await fetch(l.file);if(!r.ok)throw new Error(r.status);setMd(await r.text(),l.title,l.unit);renderSetup();$('#start')?.scrollIntoView({block:'center'})}
+    catch(e){console.error(e);b.disabled=false;toast('講義打不開,重新整理再試一次。')}
+  });
+}
+function setMd(text,title,unit){
+  Object.assign(S,{prior:null,text,blocks:null,layout:null,perPage:false,md:true,unit:unit||'',title});PDF=null;
+  S.file={name:title,kind:'md',info:'講義:照標題分段,圖和圖說放在一起'};
+}
 function buildChunks(){
   const target=D().units;
+  if(S.md)return chunkMd(S.text,target);
   if(S.blocks){
     const isPdf=S.file?.kind==='pdf';
     if(S.perPage){
@@ -497,7 +631,8 @@ function skimChunks(target){
   return out;
 }
 const readSec=i=>{if(S.read)return S.read;const c=S.chunks[i];if(!c?.stage)return READ;return clamp(Math.round(units(c.t)/10)+10*(c.figs?.length||0),30,90)};
-const stageTag=c=>c?.stage?'・'+STAGES[c.stage]:'';
+const secName=c=>String(c?.sec||'').replace(/\$/g,'');
+const stageTag=c=>c?.stage?'・'+STAGES[c.stage]:c?.sec?'・'+esc(secName(c)):'';
 
 /* ---------- prompts ---------- */
 const cut=(s,n)=>{s=String(s||'').replace(/\s+/g,' ').trim();return s.length>n?s.slice(0,n)+'…':s};
@@ -528,6 +663,7 @@ ${pr}
 - 要學習者舉例、代數字或算一步時,把需要的資料直接寫在題目裡(具體數字、一個小矩陣、一條限制式、一組輸入),學習者不用回原文翻找;或者明說「自己編一個小例子」。給資料時題目可以多一句。
 - 學習者只有 ${d.write} 秒打字作答,很多人 ${d.early} 秒左右就交。題目只要求一件事,最多要一個例子;不要一題要兩個例子,也不要出多個小題。
 - 因為是開卷,不要問照抄原文就能回答的問題(例如「定義是什麼」「列出步驟」);要考理解:為什麼這樣做、怎麼運作、拿一個很小的例子走一遍、和別的方法差在哪、改變某個條件會怎樣。
+- 題目引用的數值、名稱和「它是誰的」要和原文一致:先在原文裡找到那個數值,確認它屬於哪個對象,再寫進題目。
 - 不要重複前面段落已經問過的題目或角度。這段如果延續前文,就問「這段新增了什麼」:新的論點、證據、條件、例外,或它和前文的關係。
 另外列出這段 2 到 5 個關鍵要點,作為之後評分的依據(每點一句,繁體中文)。要點只放這段新出現的內容,前面段落要點已經涵蓋的不要再列。
 
@@ -623,9 +759,10 @@ function renderSetup(){
   <h1>讀完就闔上,<span class="mark">講給自己聽</span></h1>
   <p class="lede">每段先限時閱讀,再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打字不能停,停 ${GRACE} 秒文字就清空(語音模式 ${VGRACE} 秒)。只能往前,不能跳段。</p>
   ${saved?`<div class="file"><b>上次讀到:${esc(saved.title||'未命名')}・第 ${saved.idx+1}/${saved.chunks.length} 段</b>${saved.file?.kind==='pdf'?`<button id="resume" class="ink">繼續</button><button id="repdf">重新選 PDF 繼續</button><input id="fi2" type="file" accept=".pdf,application/pdf" hidden>`:'<button id="resume" class="ink">繼續</button>'}<button id="drop" class="ghost">捨棄</button></div>`:''}
+  <div id="lecs" class="lec" hidden></div>
   ${S.file?`<div class="file"><b>${esc(S.file.name)}</b><span class="small">${esc(S.file.info)}</span><button id="rmfile" class="ghost">移除</button></div>`
    :`<textarea id="src" spellcheck="false" placeholder="貼上論文內文,或把 PDF/PPTX 拖進來。段落之間空一行。">${esc(S.text)}</textarea>`}
-  <div class="row" style="margin-top:8px"><button id="pick">選 PDF / PPTX / TXT</button>${S.file?'':'<button id="demo" class="ghost">放範例試試</button>'}<span class="small" id="busy"></span><input id="fi" type="file" accept=".pdf,.pptx,.txt,.md,application/pdf" hidden></div>
+  <div class="row" style="margin-top:8px"><button id="pick">選 PDF / PPTX / MD / TXT</button>${S.file?'':'<button id="demo" class="ghost">放範例試試</button>'}<span class="small" id="busy"></span><input id="fi" type="file" accept=".pdf,.pptx,.txt,.md,application/pdf" hidden></div>
   <div class="seg" role="radiogroup" aria-label="閱讀深度">${Object.entries(DEPTH).map(([k,d])=>`<button role="radio" data-k="${k}" aria-checked="${S.depth===k}">${d.name}</button>`).join('')}</div>
   <p class="small" id="dds">${D().ds}</p>
   <div class="row rt" role="group" aria-label="每段閱讀時間"><b>每段先讀多久</b>${RPRE.map(([v,n])=>`<button data-r="${v}">${n}</button>`).join('')}<label class="row">自訂 <input id="rs" type="number" inputmode="numeric" min="${RMIN}" max="${RMAX}" step="5"> 秒</label></div>
@@ -649,7 +786,7 @@ function renderSetup(){
   document.querySelectorAll('.rt button').forEach(b=>b.onclick=()=>setRead(+b.dataset.r));
   on('#rs','input',e=>{const v=Math.round(+e.target.value);if(e.target.value===''||v>=RMIN&&v<=RMAX)setRead(e.target.value===''?0:v,true);else $('#rds').textContent=`請填 ${RMIN} 到 ${RMAX} 秒`});
   on('#rs','change',e=>{const v=Math.round(+e.target.value);setRead(e.target.value===''?0:clamp(v,RMIN,RMAX))});
-  showRead();showRecs();
+  showRead();showRecs();showLecs();
   on('#exo','change',e=>{S.explain=e.target.checked;savePrefs()});
   on('#bk0','change',e=>{S.brk=e.target.checked;savePrefs()});
   on('#vo0','change',e=>{S.voice=e.target.checked;savePrefs();if(S.voice)loadCC().catch(()=>{})});
@@ -660,7 +797,7 @@ function renderSetup(){
   m.ondragover=e=>{e.preventDefault();$('#src')?.classList.add('over')};
   m.ondragleave=()=>$('#src')?.classList.remove('over');
   m.ondrop=e=>{e.preventDefault();$('#src')?.classList.remove('over');const f=e.dataTransfer.files[0];f&&S.phase==='setup'&&loadFile(f)};
-  on('#rmfile','click',()=>{S.prior=null;S.file=null;S.blocks=null;S.layout=null;PDF=null;renderSetup()});
+  on('#rmfile','click',()=>{if(S.md){S.text='';S.title=''}S.md=false;S.unit='';S.prior=null;S.file=null;S.blocks=null;S.layout=null;PDF=null;renderSetup()});
   on('#start','click',start);
   on('#resume','click',()=>{Object.assign(S,saved,{read:S.read});PDF=null;resume()});
   on('#repdf','click',()=>$('#fi2').click());
@@ -693,11 +830,11 @@ const loadScript=src=>scriptP[src]||(scriptP[src]=new Promise((ok,no)=>{const s=
 function busy(m){const b=$('#busy');if(b)b.textContent=m}
 async function loadFile(f){
   const ext=(f.name.split('.').pop()||'').toLowerCase();
-  S.prior=null;
+  S.prior=null;if(S.md)S.text='';S.md=false;S.unit='';
   try{
     if(ext==='pdf')await loadPdf(f);
     else if(ext==='pptx')await loadPptx(f);
-    else if(['txt','md','markdown'].includes(ext)||f.type.startsWith('text/')){S.text=await f.text();S.file=null;S.blocks=null;S.layout=null;PDF=null;S.title=f.name.replace(/\.[^.]+$/,'')}
+    else if(['txt','md','markdown'].includes(ext)||f.type.startsWith('text/')){const t=await f.text();if(ext!=='txt'&&isMd(t)){setMd(t,(stripFm(t).match(/^#\s+(.+)$/m)?.[1]||f.name.replace(/\.[^.]+$/,'')).slice(0,120));renderSetup();return}S.text=t;S.file=null;S.blocks=null;S.layout=null;PDF=null;S.title=f.name.replace(/\.[^.]+$/,'')}
     else{toast('只支援 PDF、PPTX、TXT、MD');return}
     renderSetup();
   }catch(e){console.error(e);toast('讀取檔案失敗:'+(e.message||e));busy('')}
@@ -1065,13 +1202,15 @@ async function resume(){
 }
 const slideMode=c=>!!(PDF&&S.perPage&&c.pages?.length);
 const cropMode=c=>!!(PDF&&S.layout&&c.segs?.length);
-const visual=c=>slideMode(c)||cropMode(c);
+const visual=c=>!!c.md||slideMode(c)||cropMode(c);
 function srcBlock(c){
+  if(c.md)return '<div class="md" id="md"></div>';
   if(visual(c))return '<div class="pages" id="pg"></div><details class="raw"><summary>抽出的文字</summary><p class="text" id="tx"></p></details>';
   return `<p class="text" id="tx"></p>${PDF&&c.pages?.length?'<div class="pages" id="pg"></div>':''}`;
 }
 function srcHTML(c){return visual(c)?`<div class="src">${srcBlock(c)}${exHTML()}</div>`:`<div class="src">${exHTML()}${srcBlock(c)}</div>`}
 function fillSrc(c){
+  if(c.md){renderMd($('#md'),c.t,c.refs);return}
   const two=!!(PDF&&c.pages?.length);
   $('#tx').textContent=c.t||(two?'這頁沒有文字,內容請看頁面圖。':'這頁沒有文字。重新選擇同一份 PDF 才看得到頁面圖。');
   if(cropMode(c))renderCrops(c);else if(two)renderPages(c.pages);
@@ -1592,16 +1731,45 @@ function buildMd(o){
     const rc=o.recall?.score!=null?`## 閉卷回想(${o.recall.score} 分)\n${o.recall.a||'(空白)'}\n\n> ${o.recall.feedback}${o.recall.missed?.length?'\n> 漏掉:'+o.recall.missed.join(';'):''}${o.recall.wrong?.length?'\n> 記錯:'+o.recall.wrong.join(';'):''}\n\n`:'';
     const pv=o.prior&&o.depth!=='skim'?`接續略讀${o.prior.why?'・精讀理由:'+o.prior.why:''}\n\n`:'';
     const bgmd=o.bg?.text?`## 背景卡\n${o.bg.text}\n\n`:'';
-    return `# ${o.title||'閱讀筆記'}\n深度:${DEPTH[o.depth].name}・${new Date(o.rid||Date.now()).toLocaleDateString("sv")}・理解 ${avgOf(o)}・專注 ${focusOf(o)}${o.recall?.score!=null?'・閉卷回想 '+o.recall.score:''}\n\n`+pv+vd+rc+bgmd+o.res.map((r,k)=>r?.rounds?.length?`## 第 ${k+1} 段${stageTag(o.chunks[k])}(${chunkScore(r)} 分)\n`+r.rounds.map(x=>`**Q:** ${x.q}\n\n${x.a||'(空白)'}\n\n> ${x.feedback}${x.gap?'\n> 缺口:'+x.gap:''}${x.appeal?`\n> 申訴:${x.appeal.reason}\n> 回覆:${x.appeal.reply}`:''}${x.ref?`\n\n**參考回答:**\n\n${x.ref}`:''}`).join('\n\n')+`\n\n要點:\n${(r.points||[]).map(p=>'- '+p).join('\n')}\n`+(o.expl?.[k]?.text?`\n**Claude 的解釋:**\n\n${stripSvg(o.expl[k].text)}\n`:'')+(o.chat?.[k]||[]).filter(m=>m.a).map(m=>`\n**問 Claude:** ${m.q}\n\n${m.a}\n`).join(''):'').join('\n');
+    return `# ${o.title||'閱讀筆記'}\n深度:${DEPTH[o.depth].name}・${new Date(o.rid||Date.now()).toLocaleDateString("sv")}・理解 ${avgOf(o)}・專注 ${focusOf(o)}${o.recall?.score!=null?'・閉卷回想 '+o.recall.score:''}\n\n`+pv+vd+rc+bgmd+o.res.map((r,k)=>r?.rounds?.length?`## 第 ${k+1} 段${o.chunks[k]?.sec?'・'+o.chunks[k].sec:stageTag(o.chunks[k])}(${chunkScore(r)} 分)\n`+r.rounds.map(x=>`**Q:** ${x.q}\n\n${x.a||'(空白)'}\n\n> ${x.feedback}${x.gap?'\n> 缺口:'+x.gap:''}${x.appeal?`\n> 申訴:${x.appeal.reason}\n> 回覆:${x.appeal.reply}`:''}${x.ref?`\n\n**參考回答:**\n\n${x.ref}`:''}`).join('\n\n')+`\n\n要點:\n${(r.points||[]).map(p=>'- '+p).join('\n')}\n`+(o.expl?.[k]?.text?`\n**Claude 的解釋:**\n\n${stripSvg(o.expl[k].text)}\n`:'')+(o.chat?.[k]||[]).filter(m=>m.a).map(m=>`\n**問 Claude:** ${m.q}\n\n${m.a}\n`).join(''):'').join('\n');
 }
 let recP=Promise.resolve(),recBad=false;
 const inStore=(mode,fn)=>idb().then(db=>new Promise((ok,no)=>{const t=db.transaction('f',mode),q=fn(t.objectStore('f'));t.oncomplete=()=>{db.close();ok(q?.result)};t.onerror=t.onabort=()=>{db.close();no(t.error)}}));
 function record(o){
   if(!o.res?.some(r=>r?.rounds?.length))return;
   if(!o.rid)o.rid=Date.now();
-  const v={id:o.rid,title:o.title||'未命名',depth:DEPTH[o.depth].name,avg:avgOf(o),n:o.res.filter(r=>r?.rounds?.length).length,total:o.chunks.length-o.res.filter(r=>r?.skip).length,md:buildMd(o)};
-  recP=recP.then(()=>inStore('readwrite',st=>st.put(v,'rec:'+v.id))).catch(e=>{console.error(e);if(!recBad){recBad=true;toast('這個瀏覽器存不了紀錄,讀完請下載筆記。')}});
+  const v={id:o.rid,title:o.title||'未命名',depth:DEPTH[o.depth].name,avg:avgOf(o),n:o.res.filter(r=>r?.rounds?.length).length,total:o.chunks.length-o.res.filter(r=>r?.skip).length,md:buildMd(o),unit:o.unit||'',done:o.phase==='done'&&!unfinished(o)};
+  recP=recP.then(()=>inStore('readwrite',st=>st.put(v,'rec:'+v.id))).then(()=>cloudSoon(v)).catch(e=>{console.error(e);if(!recBad){recBad=true;toast('這個瀏覽器存不了紀錄,讀完請下載筆記。')}});
 }
+/* a copy of each record goes to this page's own database, readable by the owner only; the browser copy stays the original */
+let DBX=null,cloudMsg='';const cPend=new Map(),cDone=new Map();let cT=0,cRun=null;
+const cKey=v=>v.md+'|'+!!v.done;
+const cSay=m=>{cloudMsg=m;const e=$('#cst');if(e)e.textContent=m};
+const cErr=e=>{console.error(e);cSay('雲端這次沒有同步,紀錄仍在這個瀏覽器,下次打開會再試。')};
+function cloudSoon(v){if(cDone.get(v.id)===cKey(v))return;cPend.set(v.id,v);if(!DBX)return;clearTimeout(cT);cT=setTimeout(cloudFlush,2500)}
+function cloudFlush(){
+  clearTimeout(cT);if(!DBX||cRun)return cRun;
+  return cRun=(async()=>{
+    try{
+      while(cPend.size){
+        const [id,v]=cPend.entries().next().value;cPend.delete(id);
+        if(cDone.get(id)===cKey(v))continue;
+        try{await DBX.doc('recs/'+id).set({title:v.title,unit:v.unit||'',depth:v.depth,avg:v.avg,n:v.n,total:v.total,done:!!v.done,md:v.md,updated:Date.now()});cDone.set(id,cKey(v))}
+        catch(e){if(!cPend.has(id))cPend.set(id,v);throw e}
+      }
+      cSay('已同步到這個頁面的雲端資料庫,只有你看得到。');
+    }catch(e){cErr(e)}finally{cRun=null}
+  })();
+}
+(async()=>{
+  try{
+    DBX=(await window.claude?.use?.('db'))||null;if(!DBX)return;
+    const snap=await DBX.collection('recs').get();
+    for(const d of snap.docs){const x=d.data();cDone.set(+d.id,cKey(x))}
+    (await allRecs()).forEach(cloudSoon);
+    cPend.size?cloudFlush():cSay(cDone.size?'已同步到這個頁面的雲端資料庫,只有你看得到。':'');
+  }catch(e){cErr(e)}
+})();
 const allRecs=()=>recP.then(()=>inStore('readonly',st=>st.getAll(IDBKeyRange.bound('rec:','rec:\uffff')))).then(a=>a.sort((x,y)=>y.id-x.id));
 let DL=null;
 const dlReady=(async()=>{try{DL=(await window.claude?.use?.('downloads'))||null}catch{DL=null}document.querySelectorAll('[data-dl]').forEach(b=>b.hidden=!DL)})();
@@ -1624,12 +1792,13 @@ async function showRecs(){
   const box=$('#recs');if(!box)return;
   box.hidden=!a.length;if(!a.length)return;
   const open=box.querySelector('details')?.open;
-  box.innerHTML=`<details class="ex" ${open?'open':''}><summary>讀過的紀錄(${a.length})</summary><p class="small">問題、你的回答和回饋都存在這個瀏覽器裡。清除瀏覽資料會一起刪掉,重要的請下載。</p>${a.map((x,k)=>`<div class="rec"><b>${esc(x.title)}</b><span class="small">${recDay(x.id)}・${esc(x.depth)}・答了 ${x.n}/${x.total} 段・${x.avg} 分</span><span class="row"><button data-v="${k}">看</button><button data-d="${k}" data-dl ${DL?'':'hidden'}>下載</button><button class="ghost" data-x="${k}">刪除</button></span></div>`).join('')}</details>`;
+  box.innerHTML=`<details class="ex" ${open?'open':''}><summary>讀過的紀錄(${a.length})</summary><p class="small">問題、你的回答和回饋存在這個瀏覽器裡。<span id="cst">${esc(cloudMsg)}</span></p>${a.map((x,k)=>`<div class="rec"><b>${esc(x.title)}</b><span class="small">${recDay(x.id)}・${esc(x.depth)}・答了 ${x.n}/${x.total} 段・${x.avg} 分</span><span class="row"><button data-v="${k}">看</button><button data-d="${k}" data-dl ${DL?'':'hidden'}>下載</button><button class="ghost" data-x="${k}">刪除</button></span></div>`).join('')}</details>`;
   box.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>viewRec(a[+b.dataset.v]));
   box.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const x=a[+b.dataset.d];saveMd(x.md,x.title,x.id)});
   box.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{
     if(!b.dataset.arm){b.dataset.arm=1;b.textContent='確定刪除?';setTimeout(()=>{delete b.dataset.arm;b.textContent='刪除'},3000);return}
-    recP=recP.then(()=>inStore('readwrite',st=>st.delete('rec:'+a[+b.dataset.x].id))).catch(e=>console.error(e));showRecs();
+    const id=a[+b.dataset.x].id;cPend.delete(id);cDone.delete(id);
+    recP=recP.then(()=>inStore('readwrite',st=>st.delete('rec:'+id))).then(()=>cRun).then(()=>DBX?.doc('recs/'+id).delete()).catch(e=>console.error(e));showRecs();
   });
 }
 
@@ -1659,14 +1828,15 @@ function goDone(){
     <textarea id="vwhy" spellcheck="false" placeholder="理由:例如這篇的方法哪一步能用在我的研究,或為什麼不相關。"></textarea>
     <div class="row" id="tdw" style="margin-top:12px" ${S.verdict?.v==='deep'?'':'hidden'}><button id="todeep" class="go">開始精讀這篇 →</button><span class="small">會帶入略讀的回答,精讀不重複問同樣的角度</span></div></section>`:''}
    <div class="grid">
-    <section><h2>每段分數</h2><div class="bars">${S.chunks.map((c,k)=>{const v=chunkScore(S.res[k]);return `<div class="br"><span class="small">${k+1}</span><div class="t">${v==null?'':`<i class="${v<60?'lo':''}" style="width:${v}%"></i>`}<span>${esc(S.res[k]?.skip?'不出題:'+S.res[k].reason:(c.t||'(頁面圖)').slice(0,60))}</span></div><span class="num">${v??(S.res[k]?.skip?'略':'—')}</span></div>`}).join('')}</div></section>
+    <section><h2>每段分數</h2><div class="bars">${S.chunks.map((c,k)=>{const v=chunkScore(S.res[k]);return `<div class="br"><span class="small">${k+1}</span><div class="t">${v==null?'':`<i class="${v<60?'lo':''}" style="width:${v}%"></i>`}<span>${esc(S.res[k]?.skip?'不出題:'+S.res[k].reason:(secName(c)||c.t||'(頁面圖)').slice(0,60))}</span></div><span class="num">${v??(S.res[k]?.skip?'略':'—')}</span></div>`}).join('')}</div></section>
     <section><h2>最該回頭看的地方</h2>${gaps.length?`<ul class="pts">${gaps.map(o=>`<li><b>第 ${o.k+1} 段</b>:${esc(o.g)}</li>`).join('')}</ul>`:'<p>沒有明顯的缺口。</p>'}
      <p class="small">專注度 = 100 − 8×被清空 − 4×停筆沒字 − 6×切走視窗</p>
      <div class="row" style="margin-top:16px"><button id="dl" class="ink" data-dl ${DL?'':'hidden'}>下載筆記 .md</button><button id="cp">複製筆記</button><button id="again">同一份再讀一次</button><button id="new" class="go">讀新的一份</button></div>
-     <p class="small" style="margin-top:10px">這份問答已自動存在這個瀏覽器,首頁的「讀過的紀錄」可以再看。</p><div id="cpo"></div>
+     <p class="small" style="margin-top:10px">這份問答已自動存在這個瀏覽器,也會同步到雲端。首頁的「讀過的紀錄」可以再看。</p><div id="cpo"></div>
     </section>
-   </div></div>`;
+   </div>${S.md&&mdTail(S.text)?'<details class="ex" id="tl0"><summary>講義的重點整理和自我檢查(不出題,自己對)</summary><div class="md" id="tlm"></div></details>':''}</div>`;
   mathAll();
+  if($('#tlm'))renderMd($('#tlm'),mdTail(S.text));
   if($('#vd')){
     $('#vwhy').value=S.verdict?.why||'';
     document.querySelectorAll('#vd button').forEach(b=>b.onclick=()=>{S.verdict={...S.verdict,v:b.dataset.v};document.querySelectorAll('#vd button').forEach(x=>x.setAttribute('aria-checked',x===b));$('#tdw').hidden=b.dataset.v!=='deep';save()});
