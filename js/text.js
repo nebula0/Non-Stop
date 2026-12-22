@@ -163,5 +163,5 @@ function skimChunks(target){
   }
   return out;
 }
-const readSec=i=>{const c=S.chunks[i];if(!c?.stage)return READ;return clamp(Math.round(units(c.t)/10)+10*(c.figs?.length||0),30,90)};
+const readSec=i=>{if(S.read)return S.read;const c=S.chunks[i];if(!c?.stage)return READ;return clamp(Math.round(units(c.t)/10)+10*(c.figs?.length||0),30,90)};
 const stageTag=c=>c?.stage?'・'+STAGES[c.stage]:'';

@@ -4,6 +4,8 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const now=()=>performance.now();
 const KEY='feynman-read-v1', LAST='feynman-read-last';   // reading in progress; last finished summary
 const READ=30, GRACE=8, VGRACE=15;
+const RMIN=5, RMAX=1800, RPRE=[[0,'自動'],[30,'30 秒'],[60,'1 分'],[120,'2 分'],[180,'3 分'],[300,'5 分']];   // S.read: seconds of reading per chunk, 0 = automatic
+const okRead=v=>Number.isInteger(v)&&(v===0||v>=RMIN&&v<=RMAX);
 const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFW='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const JSZ='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
@@ -30,8 +32,8 @@ let PDF=null, T=null, W=null, qp={}, gradeCtl=null, quitArm=-1e9;
 const D=()=>DEPTH[S.depth];
 
 /* ---------- storage ---------- */
-function prefs(){try{const o=JSON.parse(localStorage.getItem('feynman-read-prefs')||'{}');return{...(DEPTH[o.depth]?{depth:o.depth}:{}),...(typeof o.explain==='boolean'?{explain:o.explain}:{}),...(typeof o.voice==='boolean'?{voice:o.voice}:{}),...(typeof o.brk==='boolean'?{brk:o.brk}:{}),...(typeof o.guard==='boolean'?{guard:o.guard}:{})}}catch{return{}}}
-function savePrefs(){try{localStorage.setItem('feynman-read-prefs',JSON.stringify({depth:S.depth,explain:S.explain,voice:S.voice,brk:S.brk,guard:S.guard}))}catch{}}
+function prefs(){try{const o=JSON.parse(localStorage.getItem('feynman-read-prefs')||'{}');return{...(DEPTH[o.depth]?{depth:o.depth}:{}),...(typeof o.explain==='boolean'?{explain:o.explain}:{}),...(typeof o.voice==='boolean'?{voice:o.voice}:{}),...(typeof o.brk==='boolean'?{brk:o.brk}:{}),...(typeof o.guard==='boolean'?{guard:o.guard}:{}),...(okRead(o.read)?{read:o.read}:{})}}catch{return{}}}
+function savePrefs(){try{localStorage.setItem('feynman-read-prefs',JSON.stringify({depth:S.depth,explain:S.explain,voice:S.voice,brk:S.brk,guard:S.guard,read:S.read}))}catch{}}
 // a finished summary moves to LAST so it can be opened again. viewing = LAST was opened from the start screen, so KEY may hold another reading
 let viewing=false;
 const answered=o=>!!o?.res?.some(r=>r?.rounds?.length);

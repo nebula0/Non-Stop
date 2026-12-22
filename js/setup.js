@@ -32,7 +32,7 @@ function renderSetup(){
   if(last&&!last.sid){last.sid=newId();logReading(last);try{localStorage.setItem(LAST,JSON.stringify(last))}catch{}}   // summary from before records existed
   $('#main').innerHTML=`<div class="wrap narrow">
   <h1>讀一段,講一段</h1>
-  <p class="lede">每段先讀 ${READ} 秒,再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打字不能停,停 ${GRACE} 秒文字就清空(語音模式 ${VGRACE} 秒)。只能往前,不能跳段。</p>
+  <p class="lede">每段先讀一段時間(下面可以設定),再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打字不能停,停 ${GRACE} 秒文字就清空(語音模式 ${VGRACE} 秒)。只能往前,不能跳段。</p>
   ${saved?`<div class="file"><b>上次讀到:${esc(saved.title||'未命名')}・第 ${saved.idx+1}/${saved.chunks.length} 段</b>${saved.file?.kind==='pdf'?`<button id="resume" class="go">繼續</button><button id="repdf">重新選 PDF 繼續</button><input id="fi2" type="file" accept=".pdf,application/pdf" hidden>`:'<button id="resume" class="go">繼續</button>'}<button id="drop" class="ghost">捨棄</button></div>`:''}
   <div id="queue"></div>
   ${last?`<div class="file"><b>上次的總結:${esc(last.title||'未命名')}</b>${nextOpen(last)>=0?`<button id="olon">從第 ${nextOpen(last)+1} 段繼續</button>`:''}<button id="olast">打開總結</button><button id="dlast" class="ghost">刪除</button></div>`:''}
@@ -41,6 +41,8 @@ function renderSetup(){
   <div class="row actions tight"><button id="pick">選檔案</button>${S.file?'':'<button id="demo" class="ghost">放範例試試</button>'}<span class="small" id="busy">${FILE_KINDS}</span><input id="fi" type="file" multiple accept=".pdf,.pptx,.txt,.md,.markdown,.html,.htm,application/pdf" hidden></div>
   <div class="seg" role="radiogroup" aria-label="閱讀深度">${Object.entries(DEPTH).map(([k,d])=>`<button role="radio" data-k="${k}" aria-checked="${S.depth===k}">${d.name}</button>`).join('')}</div>
   <p class="small" id="dds">${D().ds}</p>
+  <div class="row opt" role="group" aria-label="每段閱讀時間"><b>每段先讀多久</b>${RPRE.map(([v,n])=>`<button data-r="${v}">${n}</button>`).join('')}<label class="row">自訂 <input id="rs" type="number" inputmode="numeric" min="${RMIN}" max="${RMAX}" step="5"> 秒</label></div>
+  <p class="small" id="rds"></p>
   <label class="row chk"><input id="exo" type="checkbox" ${S.explain?'checked':''}> 每段附上 Claude 的解釋(Opus,中文簡明寫法)</label>
   <label class="row chk"><input id="vo0" type="checkbox" ${S.voice?'checked':''}> 語音模式:用系統聽寫回答,自動轉繁體並校正術語</label>
   <label class="row chk"><input id="bk0" type="checkbox" ${S.brk?'checked':''}> 每專心 20 分鐘,休息 60 秒(不離開頁面)</label>
@@ -54,6 +56,16 @@ function renderSetup(){
   on('#src','input',e=>{S.text=e.target.value;S.prior=null;if(!S.text.trim()){S.title='';S.md=false;if(QL.find(x=>x.id===qid)?.kind!=='url')qid=null}updEst()});
   on('#src','paste',e=>takeClip(e,e.clipboardData));
   document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{S.depth=b.dataset.k;document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-checked',x===b));$('#dds').textContent=D().ds;savePrefs();updEst();qTimes()});
+  const showRead=typing=>{
+    document.querySelectorAll('.opt button[data-r]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.r===(S.read||0)));
+    if(!typing)$('#rs').value=S.read||'';
+    $('#rds').textContent=S.read?`每段都讀 ${S.read} 秒,讀的時候還是可以按 +15 秒或提早讀完`:`自動:每段 ${READ} 秒;論文略讀依長度 30 到 90 秒`;
+  };
+  const setRead=(v,typing)=>{S.read=v;savePrefs();showRead(typing);updEst()};
+  document.querySelectorAll('.opt button[data-r]').forEach(b=>b.onclick=()=>setRead(+b.dataset.r));
+  on('#rs','input',e=>{const v=Math.round(+e.target.value);if(e.target.value===''||v>=RMIN&&v<=RMAX)setRead(e.target.value===''?0:v,true);else $('#rds').textContent=`請填 ${RMIN} 到 ${RMAX} 秒`});
+  on('#rs','change',e=>setRead(e.target.value===''?0:clamp(Math.round(+e.target.value),RMIN,RMAX)));
+  showRead();
   on('#exo','change',e=>{S.explain=e.target.checked;savePrefs()});
   on('#bk0','change',e=>{S.brk=e.target.checked;savePrefs()});
   on('#gd0','change',e=>{S.guard=e.target.checked;savePrefs()});
@@ -68,10 +80,10 @@ function renderSetup(){
   m.ondrop=e=>{e.preventDefault();$('#src')?.classList.remove('over');const fs=e.dataTransfer.files;if(S.phase!=='setup')return;if(fs.length)takeFiles(fs);else if($('#src')){$('#src').focus();if(!takeClip(e,e.dataTransfer))typeIn(e.dataTransfer.getData('text/plain'))}};
   on('#rmfile','click',()=>{qid=null;S.prior=null;S.file=null;S.blocks=null;S.layout=null;PDF=null;renderSetup()});
   restart($('#start'),start);
-  on('#resume','click',()=>{Object.assign(S,saved);PDF=null;resume()});
+  on('#resume','click',()=>{Object.assign(S,saved,{read:S.read});PDF=null;resume()});
   on('#repdf','click',()=>$('#fi2').click());
   on('#fi2','change',async e=>{const f=e.target.files[0];if(!f)return;
-    try{const doc=await openPdf(f);if(f.name!==saved.file.name)toast('檔名和上次不同,頁面圖可能對不上。');Object.assign(S,saved);S.file.key=pdfKey(f);PDF=doc;resume()}
+    try{const doc=await openPdf(f);if(f.name!==saved.file.name)toast('檔名和上次不同,頁面圖可能對不上。');Object.assign(S,saved,{read:S.read});S.file.key=pdfKey(f);PDF=doc;resume()}
     catch(err){console.error(err);toast('讀取檔案失敗:'+(err.message||err));busy('');idbClean()}
     finally{pdfOpening=null}});
   if(saved)confirmTap($('#drop'),'再按一次捨棄',()=>{try{localStorage.removeItem(KEY)}catch{};renderSetup()});
@@ -86,7 +98,7 @@ function renderSetup(){
   }
   updEst();
 }
-const chunkSecs=stage=>{const d=D();return (stage?60:READ)+(d.early+d.write)/2+12+d.fu*(d.fuP??.6)*(d.fuWrite+d.reread+12)};
+const chunkSecs=stage=>{const d=D();return (S.read||(stage?60:READ))+(d.early+d.write)/2+12+d.fu*(d.fuP??.6)*(d.fuWrite+d.reread+12)};
 function updEst(){
   const el=$('#est');if(!el)return;
   const uh=$('#uh'),url=S.file?'':urlHint(S.text);if(uh){uh.innerHTML=url;uh.hidden=!url}

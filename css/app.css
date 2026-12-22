@@ -46,6 +46,13 @@ button.ghost:hover:not(:disabled){color:var(--ink);border-color:transparent}
 .chk{margin-top:var(--s-3);font-size:var(--t-sm);cursor:pointer;min-height:var(--tap)}
 .chk input{width:20px;height:20px;flex:none}
 
+/* one setting row: label, preset buttons, custom number */
+.opt{margin:var(--s-4) 0 var(--s-1)}
+.opt>b{flex:1 1 100%}
+.opt button{padding:var(--s-1) var(--s-3);font-weight:500}
+.opt button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--on-ink);font-weight:700}
+.opt input{width:92px;min-height:var(--tap);border:1px solid var(--line);border-radius:var(--r-2);background:var(--bg);padding:var(--s-1) var(--s-2);font-size:16px}
+
 /* segmented control on a panel */
 .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-1);background:var(--panel);border-radius:var(--r-2);padding:var(--s-1);margin:var(--s-5) 0 var(--s-2)}
 .seg button{border:0;border-radius:var(--r-1);background:transparent;font-size:var(--t-base)}
