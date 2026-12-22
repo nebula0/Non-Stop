@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Non-stop</title>
-<meta name="claude:search" content="Non-stop:逐段閱讀論文或簡報的專注練習工具。每段先限時閱讀,接著看著原文、用自己的話回答 Claude 依費曼學習法出的問題;一停筆就像 Dangerous Writing App 一樣文字會被清空。看不懂時可以直接問 Claude。可選略讀、正常、精讀,控制分段大小與追問次數,每段都有分數與回饋,最後給總分與專注度。首頁可以直接打開內附的 Markdown 講義,照標題分段,圖和圖說放在一起。每份的問答會留在這個瀏覽器,也會存到這個頁面的資料庫,可以下載成 Markdown。">
+<meta name="claude:search" content="Non-stop:逐段閱讀論文或簡報的專注練習工具。每段先限時閱讀,接著看著原文、用自己的話回答 Claude 依費曼學習法出的問題;一停筆就像 Dangerous Writing App 一樣文字會被清空。看不懂時可以直接問 Claude。可選略讀、正常、精讀,控制分段大小與追問次數,每段先列出說到了哪些要點,再說還差哪一塊,最後給總分與專注度。首頁可以直接打開內附的 Markdown 講義,照標題分段,圖和圖說放在一起。每份的問答會留在這個瀏覽器,也會存到這個頁面的資料庫,可以下載成 Markdown。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@400;600&family=Schibsted+Grotesk:wght@600;800&display=swap" rel="stylesheet">
@@ -94,6 +94,10 @@ p.text.gone{opacity:0;filter:blur(6px)}
 @keyframes fl{0%{background:var(--red)}100%{background:transparent}}
 .score{font:800 clamp(88px,14vw,150px)/.9 "Schibsted Grotesk",sans-serif;letter-spacing:-.04em}
 .score.lo{color:var(--red)}
+.tally{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:6px 0 12px;font-size:19px;font-weight:700}.tally b{font:800 clamp(72px,11vw,120px)/.9 "Schibsted Grotesk",sans-serif;letter-spacing:-.04em}
+.cells{display:flex;gap:8px;margin:0 0 18px}.cells i{flex:1 1 0;max-width:90px;height:16px;border-radius:5px;background:var(--panel);border:1.5px solid var(--line)}.cells i.on{background:#2a9d6a;border-color:#2a9d6a}.cells i.new{animation:lit .5s ease-out both}@keyframes lit{from{transform:scaleY(.2);opacity:.2}to{transform:none;opacity:1}}
+.got{list-style:none;padding:0;margin:0 0 16px;display:grid;gap:12px}.got li{padding-left:30px;position:relative}.got li::before{content:"✓";position:absolute;left:0;top:0;font-weight:900;color:#2a9d6a;font-size:20px;line-height:1.3}.got q{display:block;color:var(--mute);font-size:15px;margin-top:2px}.got .tag{font-size:13px;font-weight:700;color:#2a9d6a}
+.back{border:2px solid #2a9d6a;border-radius:14px;padding:12px 16px;margin:0 0 16px}.back b{display:block}.gap>b{display:block;margin-bottom:4px}
 .subs{display:grid;gap:10px;margin:18px 0}
 .sb{display:grid;grid-template-columns:5.5em minmax(0,1fr) 2em;gap:10px;align-items:center;font-size:14px}
 .sb .mt{height:12px}
@@ -187,7 +191,9 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const now=()=>performance.now();
 const KEY='feynman-read-v1';
-const READ=30, GRACE=8, VGRACE=15;
+const READ=30, GRACE=8, VGRACE=15, START_MAX=60, GMIN=3, GMAX=120, GPRE=[8,15,30]; // S.grace: seconds of stopping before the text is wiped
+const okGrace=v=>Number.isInteger(v)&&v>=GMIN&&v<=GMAX;
+const graceSec=()=>S.voice?Math.max(VGRACE,S.grace||GRACE):(S.grace||GRACE);
 const RMIN=5, RMAX=1800, RPRE=[[0,'自動'],[30,'30 秒'],[60,'1 分'],[120,'2 分'],[180,'3 分'],[300,'5 分']]; // S.read: seconds per chunk, 0 = auto
 const okRead=v=>Number.isInteger(v)&&(v===0||v>=RMIN&&v<=RMAX);
 const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
@@ -210,14 +216,14 @@ const SAMPLE=`多數學生複習時會重讀課本或畫重點,因為讀第二�
 
 不過,難度必須在可以克服的範圍內。如果材料完全沒讀懂,硬要回想只會帶來挫折與錯誤的記憶。所以實務上常搭配回饋:回想之後對照原文,找出遺漏或誤解,再試一次。費曼學習法的流程——讀、用自己的話解釋、找出卡住的地方、回頭補齊——本質上就是「檢索加回饋」的循環。`;
 
-const blank=()=>({phase:'setup',depth:'normal',title:'',text:'',file:null,blocks:null,perPage:false,layout:null,chunks:[],verdict:null,recall:null,prior:null,bg:null,work:0,brk:true,idx:0,res:[],wipes:0,lapses:0,away:0,spent:0,chat:{},expl:{},md:false,unit:'',explain:true,voice:false,read:0,...prefs()});
+const blank=()=>({phase:'setup',depth:'normal',title:'',text:'',file:null,blocks:null,perPage:false,layout:null,chunks:[],verdict:null,recall:null,prior:null,bg:null,work:0,brk:true,idx:0,res:[],wipes:0,lapses:0,away:0,spent:0,chat:{},expl:{},md:false,unit:'',explain:true,voice:false,read:0,grace:GRACE,...prefs()});
 let S=blank();
 let PDF=null, T=null, W=null, qp={}, gradeCtl=null, quitArm=-1e9;
 const D=()=>DEPTH[S.depth];
 
 /* ---------- storage ---------- */
-function prefs(){try{const o=JSON.parse(localStorage.getItem('feynman-read-prefs')||'{}');return{...(DEPTH[o.depth]?{depth:o.depth}:{}),...(typeof o.explain==='boolean'?{explain:o.explain}:{}),...(typeof o.voice==='boolean'?{voice:o.voice}:{}),...(typeof o.brk==='boolean'?{brk:o.brk}:{}),...(okRead(o.read)?{read:o.read}:{})}}catch{return{}}}
-function savePrefs(){try{localStorage.setItem('feynman-read-prefs',JSON.stringify({depth:S.depth,explain:S.explain,voice:S.voice,brk:S.brk,read:S.read}))}catch{}}
+function prefs(){try{const o=JSON.parse(localStorage.getItem('feynman-read-prefs')||'{}');return{...(DEPTH[o.depth]?{depth:o.depth}:{}),...(typeof o.explain==='boolean'?{explain:o.explain}:{}),...(typeof o.voice==='boolean'?{voice:o.voice}:{}),...(typeof o.brk==='boolean'?{brk:o.brk}:{}),...(okRead(o.read)?{read:o.read}:{}),...(okGrace(o.grace)?{grace:o.grace}:{})}}catch{return{}}}
+function savePrefs(){try{localStorage.setItem('feynman-read-prefs',JSON.stringify({depth:S.depth,explain:S.explain,voice:S.voice,brk:S.brk,read:S.read,grace:S.grace}))}catch{}}
 function save(){record(S);try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}}
 // ended early: some chunk, or a pending follow-up, is still unanswered
 function unfinished(o){
@@ -488,26 +494,72 @@ function chunkMd(text,target){
   });
 }
 const mdTail=text=>mdSections(text).filter(s=>/^(重點整理|自我檢查|答案)/.test(bare(s.h2))).map(s=>s.head+'\n'+s.body.join('\n')).join('\n\n').trim();
-const MARKED='https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js',PURIFY='https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js';
-async function renderMd(el,text,refs){
+/* Markdown rendered by the page itself, built with DOM nodes (no innerHTML, no outside library) */
+function mdInline(par,t){
+  const re=/(\$\$[\s\S]+?\$\$|\$(?!\s)[^$\n]+?\$)|\*\*(?=\S)([\s\S]+?)\*\*|(?<![*\w])\*(?=\S)([^*\n]+?)\*(?!\*)|`([^`\n]+)`|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g;
+  let at=0,m;
+  const txt=x=>{if(x)par.append(x)};
+  while((m=re.exec(t))){
+    txt(t.slice(at,m.index));at=re.lastIndex;
+    if(m[1])txt(m[1]);
+    else if(m[2]!=null){const b=document.createElement('strong');mdInline(b,m[2]);par.append(b)}
+    else if(m[3]!=null){const b=document.createElement('em');mdInline(b,m[3]);par.append(b)}
+    else if(m[4]!=null){const b=document.createElement('code');b.textContent=m[4];par.append(b)}
+    else if(m[6]!=null)par.append(mdImg(m[6],m[5]));
+    else{const a=document.createElement('a');a.href=m[8];a.target='_blank';a.rel='noopener';a.textContent=m[7];par.append(a)}
+  }
+  txt(t.slice(at));
+}
+const mdZoom=im=>{im.tabIndex=0;im.setAttribute('role','button');im.setAttribute('aria-label','放大這張圖');im.onclick=()=>{const b=new Image();b.src=im.src;b.alt=im.alt;openOv().append(b)};im.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();im.click()}}};
+function mdImg(src,alt){
+  if(!MDSRC.test(src))return document.createTextNode('(這張圖不在檔案裡)');
+  const im=new Image();im.src=src;im.alt=alt||'圖';mdZoom(im);return im;
+}
+const joinLines=ls=>ls.reduce((a,l)=>{l=l.trim();return !a?l:a+(CJK.test(a.slice(-1))&&CJK.test(l[0]||'')?'':' ')+l},'');
+function mdDom(text){
+  const f=document.createDocumentFragment(),L=text.replace(/\r/g,'').split('\n');let i=0;
+  const el=(tag,t)=>{const e=document.createElement(tag);if(t!=null)mdInline(e,t);return e};
+  const LI=/^\s*([-*+]|\d+[.)])\s+(.*)$/,ROW=/^\s*\|.*\|\s*$/,SEP=/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+  const cells=l=>l.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/).map(c=>c.trim().replace(/\\\|/g,'|'));
+  const isBlock=l=>!l.trim()||/^(#{1,6})\s|^\s*(```|~~~)|^\s*\$\$|^\s*>|^\s*(---+|\*\*\*+)\s*$/.test(l)||LI.test(l)||ROW.test(l);
+  while(i<L.length){
+    const l=L[i];let m;
+    if(!l.trim()){i++;continue}
+    if((m=l.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/))){f.append(el('h'+Math.min(4,m[1].length),m[2]));i++;continue}
+    if(/^\s*(```|~~~)/.test(l)){const b=[];i++;while(i<L.length&&!/^\s*(```|~~~)/.test(L[i]))b.push(L[i++]);i++;const p=document.createElement('pre'),c=document.createElement('code');c.textContent=b.join('\n');p.append(c);f.append(p);continue}
+    if(/^\s*\$\$/.test(l)){const b=[l];if(!/\$\$.*\$\$/.test(l.trim().slice(0))||l.trim()==='$$'){i++;while(i<L.length&&!/\$\$/.test(L[i]))b.push(L[i++]);if(i<L.length)b.push(L[i])}i++;const d=document.createElement('div');d.textContent=b.join('\n');f.append(d);continue}
+    if(/^\s*(---+|\*\*\*+)\s*$/.test(l)){i++;continue}
+    if(ROW.test(l)&&SEP.test(L[i+1]||'')){
+      const t=document.createElement('table'),hd=document.createElement('thead'),bd=document.createElement('tbody'),tr=document.createElement('tr');
+      cells(l).forEach(c=>tr.append(el('th',c)));hd.append(tr);i+=2;
+      while(i<L.length&&ROW.test(L[i])){const r=document.createElement('tr');cells(L[i++]).forEach(c=>r.append(el('td',c)));bd.append(r)}
+      t.append(hd,bd);f.append(t);continue;
+    }
+    if(/^\s*>/.test(l)){const b=[];while(i<L.length&&/^\s*>/.test(L[i]))b.push(L[i++].replace(/^\s*>\s?/,''));const q=document.createElement('blockquote');q.append(mdDom(b.join('\n')));f.append(q);continue}
+    if((m=l.match(LI))){
+      const ol=/\d/.test(m[1]),list=document.createElement(ol?'ol':'ul');
+      if(ol&&parseInt(m[1])>1)list.start=parseInt(m[1]);
+      while(i<L.length&&(m=L[i].match(LI))&&/\d/.test(m[1])===ol){
+        const b=[m[2]];i++;
+        while(i<L.length&&L[i].trim()&&!LI.test(L[i])&&!isBlock(L[i]))b.push(L[i++]);
+        list.append(el('li',joinLines(b)));
+        if(i<L.length&&!L[i].trim()&&LI.test(L[i+1]||'')&&/\d/.test(L[i+1].match(LI)[1])===ol)i++;
+      }
+      f.append(list);continue;
+    }
+    const b=[];while(i<L.length&&L[i].trim()&&(b.length===0||!isBlock(L[i])))b.push(L[i++]);
+    const t=joinLines(b),im=t.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
+    f.append(im?mdImg(im[2],im[1]):el('p',t));
+  }
+  return f;
+}
+function renderMd(el,text,refs){
   if(!el)return;
-  el.textContent=text;
-  try{await Promise.all([loadScript(MARKED),loadScript(PURIFY)])}catch(e){console.error(e);math(el);return}
-  if(!el.isConnected)return;
-  // math goes through Markdown as private-use tokens, so _ and * inside it are left alone
-  const M=[],tok=x=>'\uE000'+(M.push(x)-1)+'\uE001';
-  const src=text.replace(/\$\$[\s\S]+?\$\$/g,tok).replace(/\$(?!\s)[^$\n]+?\$/g,tok)
-    .replace(/!\[\[([^\]]+)\]\]/g,'(這張圖不在檔案裡:$1)').replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,(m,a,b)=>b||a)
-    .replace(/\*\*(?=\S)([^*\n]+?)\*\*/g,'<strong>$1</strong>');
-  const f=DOMPurify.sanitize(marked.parse(src,{async:false}),{RETURN_DOM_FRAGMENT:true,FORBID_TAGS:['style','form','input','button','textarea','select','video','audio','iframe'],FORBID_ATTR:['style','color','bgcolor']});
-  const w=document.createTreeWalker(f,NodeFilter.SHOW_TEXT),ns=[];while(w.nextNode())ns.push(w.currentNode);
-  for(const n of ns)n.data=n.data.replace(/\uE000(\d+)\uE001/g,(m,k)=>M[k]??'');
-  const zoom=im=>{im.tabIndex=0;im.setAttribute('role','button');im.setAttribute('aria-label','放大這張圖');im.onclick=()=>{const b=new Image();b.src=im.src;b.alt=im.alt;openOv().append(b)};im.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();im.click()}}};
-  f.querySelectorAll('img').forEach(im=>{const u=im.getAttribute('src')||'';if(!MDSRC.test(u)){im.replaceWith('(這張圖不在檔案裡)');return}zoom(im)});
-  el.replaceChildren(f);
+  const src=String(text||'').replace(/!\[\[([^\]]+)\]\]/g,'(這張圖不在檔案裡:$1)').replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,(m,a,b)=>b||a);
+  try{el.replaceChildren(mdDom(src))}catch(e){console.error(e);el.textContent=text;el.style.whiteSpace='pre-wrap'}
   if(refs?.length){
     const d=document.createElement('div');d.className='refs';
-    for(const r of refs){const p=document.createElement('p');p.className='small';p.textContent='前後段的圖 '+r.n+'(本段有提到)';const im=new Image();im.src=r.src;im.alt='圖 '+r.n;zoom(im);d.append(p,im)}
+    for(const r of refs){const p=document.createElement('p');p.className='small';p.textContent='前後段的圖 '+r.n+'(本段有提到)';d.append(p,mdImg(r.src,'圖 '+r.n))}
     el.append(d);
   }
   math(el);
@@ -689,7 +741,8 @@ ${bgBlock()}
 """
 ${c.t.slice(0,6000)||NOTEXT}
 """
-本段關鍵要點:${(r.points||[]).join(';')}
+本段關鍵要點:
+${(r.points||[]).map((p,k)=>(k+1)+'. '+p).join('\n')}
 ${pr?'\n學習者之前略讀這篇時寫過的內容(背景,不評分;略讀時已經正確寫過的視為已經理解):\n'+pr+'\n':''}${prev?'\n前面段落的題目與學習者寫過的內容(背景,不評分):\n'+prev+'\n':''}${hist?'\n本段之前幾輪的問答:\n'+hist+'\n':''}
 本輪問題:${q}
 本輪回答:
@@ -706,9 +759,11 @@ ${a}
 - 不確定學習者的意思時,用對學習者有利的解讀。
 - feedback 和 gap 指出錯誤時,要引用學習者寫的那句話,再說明原文怎麼說。不要指出學習者沒寫過的錯誤。
 ${fuRule}
-feedback 用繁體中文兩三句,具體:先說哪裡對,再說缺什麼或哪裡錯。gap 是本輪問題範圍內最關鍵的誤解或遺漏,一句;沒有就空字串。
+feedback 用繁體中文一到兩句,只說學習者想對了什麼、那為什麼是關鍵,要具體。不要客套稱讚,不要寫「不過」和缺漏。什麼都沒答對時,說他的回答離答案最近的是哪一點,不要硬誇。
+gap 寫還差的部分:和原文矛盾的錯誤全部都要寫,錯誤要說清楚,不要淡化;遺漏只寫本輪問題範圍內最重要的一個。一到兩句,沒有就空字串。
+${GOTRULE(i)}
 feedback、gap、follow_up 裡的數學式一律用 LaTeX:行內用 $...$,獨立一行用 $$...$$。不要用 Unicode 符號拼湊上下標或分數。
-只回 JSON:{"score":0到100的整數,"accuracy":0到10,"coverage":0到10,"own_words":0到10,"feedback":"…","gap":"…","follow_up":"…"}`;
+只回 JSON:{"score":0到100的整數,"accuracy":0到10,"coverage":0到10,"own_words":0到10,"feedback":"…","gap":"…","follow_up":"…",${GOTFMT}}`;
 }
 async function askQuestion(i){
   if(!AI)throw{code:aiState==='dead'?'not_granted':'upstream_error'};
@@ -733,10 +788,51 @@ async function grade(i,q,a,left,signal,voice){
   const r=await askJSON(i,gPrompt(i,q,a,left,voice),{signal,cache:false,...OPUS,effort:'low'});
   if(!r||!Number.isFinite(+r.score))throw{code:'invalid_json'};
   const n=(v,m)=>v==null||!Number.isFinite(+v)?null:clamp(Math.round(+v),0,m);
-  return{score:n(r.score,100),accuracy:n(r.accuracy,10),coverage:n(r.coverage,10),own_words:n(r.own_words,10),feedback:String(r.feedback||''),gap:String(r.gap||''),follow_up:left>0&&+r.score<D().thresh?String(r.follow_up||''):''};
+  return{score:n(r.score,100),accuracy:n(r.accuracy,10),coverage:n(r.coverage,10),own_words:n(r.own_words,10),feedback:String(r.feedback||''),gap:String(r.gap||''),follow_up:left>0&&+r.score<D().thresh?String(r.follow_up||''):'',...gotOf(i,r,a)};
 }
 
 /* ---------- header ---------- */
+/* what the learner got: key points covered so far (quoted from their own words) and earlier gaps they have now closed */
+const bareTx=t=>String(t||'').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase();
+const inAnswer=(q,a)=>{const b=bareTx(q);return b.length>=2&&bareTx(a).includes(b)};
+function tally(r){
+  const n=(r?.points||[]).length,rs=r?.rounds||[],first=rs.find(x=>x.asked?.length),got=new Map();
+  rs.forEach((x,k)=>(x.hits||[]).forEach(h=>{if(h.i>=1&&h.i<=n&&!got.has(h.i))got.set(h.i,{quote:h.quote,k})}));
+  const need=[...new Set([...(first?.asked||[]),...got.keys()])].filter(i=>i>=1&&i<=n).sort((a,b)=>a-b);
+  return need.length?{need,got}:null;
+}
+const lastGap=r=>r?.rounds?.length?r.rounds[r.rounds.length-1].gap||'':'';
+const closed=()=>new Set(S.res.flatMap(r=>(r?.rounds||[]).map(x=>x.back?.id).filter(Boolean)));
+function backCands(i){
+  const used=closed(),out=[];
+  for(let k=0;k<i;k++){const g=lastGap(S.res[k]);if(g)out.push({id:'c'+k,g:cut(g,140)})}
+  (S.past||[]).forEach((p,k)=>out.push({id:'p'+k,g:p.g}));
+  return out.filter(c=>!used.has(c.id));
+}
+// gaps left in the last two lecture records, so a later lecture can show that one of them is now closed
+async function loadPast(){
+  const rid=S.rid;S.past=[];if(!S.md)return;
+  try{
+    const rs=(await allRecs()).filter(x=>x.id!==rid&&(x.unit||/單元/.test(x.title||''))&&x.title!==S.title).slice(0,2),out=[];
+    for(const x of rs)for(const sec of String(x.md||'').split(/\n(?=## 第 )/).slice(1)){
+      const m=sec.split('**Q:**').pop().match(/^> 缺口:(.+)$/m);if(m)out.push({g:cut(m[1],140)});
+    }
+    if(S.rid===rid){S.past=out.slice(0,16);save()}
+  }catch(e){console.error(e)}
+}
+const GOTRULE=i=>{const cs=backCands(i);return `另外記錄學習者「拿到了什麼」:
+- asked:本輪問題要求回答到的要點編號(看上面的關鍵要點)。題目沒問到的不要列。至少一個。
+- hits:學習者在本輪回答裡真的說對的要點。i 是編號,quote 從本輪回答逐字抄出最能證明的一小段(30 字以內,不改字)。意思對就算,不要求術語;說錯、只說到一半、只是重複題目的都不算。沒有就空陣列。題目沒問但學習者主動說對的也可以列。
+- 追問只針對 asked 裡還沒說對的要點。
+${cs.length?`- back:學習者之前留下的缺口列在下面。本輪回答如果真的把其中一個觀念說對了,而且是同一個觀念,就回那一個的 id、what(那個觀念,15 字以內)和 quote(從本輪回答逐字抄)。只是提到同一個詞不算。沒有把握就回 null。
+${cs.map(c=>`  ${c.id}:${c.g}`).join('\n')}`:'- back 一律回 null。'}`};
+const GOTFMT='"asked":[1,2],"hits":[{"i":1,"quote":"…"}],"back":null 或 {"id":"…","what":"…","quote":"…"}';
+function gotOf(i,g,a){
+  const n=(S.res[i]?.points||[]).length,ok=v=>Number.isInteger(+v)&&+v>=1&&+v<=n;
+  const hits=(Array.isArray(g.hits)?g.hits:[]).filter(h=>ok(h?.i)).map(h=>({i:+h.i,quote:inAnswer(h.quote,a)?String(h.quote).trim():''}));
+  const b=g.back,back=b&&b.what&&inAnswer(b.quote,a)&&backCands(i).some(c=>c.id===b.id)?{id:b.id,what:cut(b.what,30),quote:String(b.quote).trim()}:null;
+  return{asked:[...new Set((Array.isArray(g.asked)?g.asked:[]).filter(ok).map(Number))],hits,back};
+}
 function chunkScore(r){if(!r?.rounds?.length)return null;return Math.round(r.rounds.reduce((s,x)=>s+x.score,0)/r.rounds.length)}
 const FIN=['done','recall','rgrade','rfb'];
 function pips(){
@@ -747,7 +843,7 @@ function pips(){
   $('#quit').hidden=['setup','done'].includes(S.phase);
   if(S.phase==='setup'){el.innerHTML='';return}
   el.innerHTML=S.chunks.map((_,k)=>{const sc=chunkScore(S.res[k]);const done=k<S.idx||FIN.includes(S.phase);
-    const c=k===S.idx&&!FIN.includes(S.phase)?'now':done&&sc!=null?(sc<50?'lo':sc<75?'mid':'hi'):'';return `<i class="${c}"></i>`}).join('');
+    const c=k===S.idx&&!FIN.includes(S.phase)?'now':done&&sc!=null?(ty=>ty?(ty.need.every(n=>ty.got.has(n))?'hi':ty.got.size?'mid':''):(sc<50?'lo':sc<75?'mid':'hi'))(tally(S.res[k])):'';return `<i class="${c}"></i>`}).join('');
 }
 let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),3200)}
 
@@ -757,7 +853,7 @@ function renderSetup(){
   const saved=loadSaved();
   $('#main').innerHTML=`<div class="wrap narrow">
   <h1>讀完就闔上,<span class="mark">講給自己聽</span></h1>
-  <p class="lede">每段先限時閱讀,再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打字不能停,停 ${GRACE} 秒文字就清空(語音模式 ${VGRACE} 秒)。只能往前,不能跳段。</p>
+  <p class="lede">每段先限時閱讀,再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打了第一個字才開始計時;之後打字不能停,停太久文字就清空(秒數在下面設定)。只能往前,不能跳段。</p>
   ${saved?`<div class="file"><b>上次讀到:${esc(saved.title||'未命名')}・第 ${saved.idx+1}/${saved.chunks.length} 段</b>${saved.file?.kind==='pdf'?`<button id="resume" class="ink">繼續</button><button id="repdf">重新選 PDF 繼續</button><input id="fi2" type="file" accept=".pdf,application/pdf" hidden>`:'<button id="resume" class="ink">繼續</button>'}<button id="drop" class="ghost">捨棄</button></div>`:''}
   <div id="lecs" class="lec" hidden></div>
   ${S.file?`<div class="file"><b>${esc(S.file.name)}</b><span class="small">${esc(S.file.info)}</span><button id="rmfile" class="ghost">移除</button></div>`
@@ -767,6 +863,8 @@ function renderSetup(){
   <p class="small" id="dds">${D().ds}</p>
   <div class="row rt" role="group" aria-label="每段閱讀時間"><b>每段先讀多久</b>${RPRE.map(([v,n])=>`<button data-r="${v}">${n}</button>`).join('')}<label class="row">自訂 <input id="rs" type="number" inputmode="numeric" min="${RMIN}" max="${RMAX}" step="5"> 秒</label></div>
   <p class="small" id="rds"></p>
+  <div class="row rt gt" role="group" aria-label="停筆幾秒就清空"><b>停筆幾秒就清空</b>${GPRE.map(v=>`<button data-g="${v}">${v} 秒</button>`).join('')}<label class="row">自訂 <input id="gs" type="number" inputmode="numeric" min="${GMIN}" max="${GMAX}" step="1"> 秒</label></div>
+  <p class="small" id="gds"></p>
   <label class="row chk"><input id="exo" type="checkbox" ${S.explain?'checked':''}> 每段附上 Claude 的解釋(Opus,中文簡明寫法)</label>
   <label class="row chk"><input id="vo0" type="checkbox" ${S.voice?'checked':''}> 語音模式:用系統聽寫回答,自動轉繁體並校正術語</label>
   <label class="row chk"><input id="bk0" type="checkbox" ${S.brk?'checked':''}> 每專心 20 分鐘,休息 60 秒(不離開頁面)</label>
@@ -778,12 +876,22 @@ function renderSetup(){
   on('#src','input',e=>{S.text=e.target.value;S.prior=null;updEst()});
   document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{S.depth=b.dataset.k;document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-checked',x===b));$('#dds').textContent=D().ds;savePrefs();updEst()});
   const showRead=typing=>{
-    document.querySelectorAll('.rt button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.r===S.read));
+    document.querySelectorAll('.rt button[data-r]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.r===S.read));
     if(!typing)$('#rs').value=S.read||'';
     $('#rds').textContent=S.read?`每段都讀 ${S.read} 秒,讀的時候還是可以按 +15 秒或提早讀完`:`自動:每段 ${READ} 秒;論文略讀依長度 30 到 90 秒`;
   };
   const setRead=(v,typing)=>{S.read=v;savePrefs();showRead(typing);updEst()};
-  document.querySelectorAll('.rt button').forEach(b=>b.onclick=()=>setRead(+b.dataset.r));
+  document.querySelectorAll('.rt button[data-r]').forEach(b=>b.onclick=()=>setRead(+b.dataset.r));
+  const showGrace=typing=>{
+    document.querySelectorAll('.gt button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.g===S.grace));
+    if(!typing)$('#gs').value=GPRE.includes(S.grace)?'':S.grace;
+    $('#gds').textContent=`題目出現後,打了第一個字才開始算停筆;停 ${S.grace} 秒文字清空(語音模式至少 ${VGRACE} 秒)。${START_MAX} 秒都沒開始打,會提醒一次。`;
+  };
+  const setGrace=(v,typing)=>{S.grace=v;savePrefs();showGrace(typing)};
+  document.querySelectorAll('.gt button').forEach(b=>b.onclick=()=>setGrace(+b.dataset.g));
+  on('#gs','input',e=>{const v=Math.round(+e.target.value);if(e.target.value==='')return;if(okGrace(v))setGrace(v,true);else $('#gds').textContent=`請填 ${GMIN} 到 ${GMAX} 秒`});
+  on('#gs','change',e=>{if(e.target.value==='')return showGrace();setGrace(clamp(Math.round(+e.target.value),GMIN,GMAX))});
+  showGrace();
   on('#rs','input',e=>{const v=Math.round(+e.target.value);if(e.target.value===''||v>=RMIN&&v<=RMAX)setRead(e.target.value===''?0:v,true);else $('#rds').textContent=`請填 ${RMIN} 到 ${RMAX} 秒`});
   on('#rs','change',e=>{const v=Math.round(+e.target.value);setRead(e.target.value===''?0:clamp(v,RMIN,RMAX))});
   showRead();showRecs();showLecs();
@@ -1180,14 +1288,16 @@ function errBox(where,e,retry){
 async function start(){
   S.chunks=buildChunks();if(!S.chunks.length)return;
   if(!S.title)S.title=(S.text.trim().split('\n')[0]||'').slice(0,30);
-  S.rid=Date.now();S.verdict=null;S.recall=null;S.work=0;S.idx=0;S.res=[];S.wipes=0;S.lapses=0;S.away=0;S.spent=0;S.chat={};S.expl={};qp={};ep={};
+  S.rid=Date.now();S.verdict=null;S.recall=null;S.work=0;S.idx=0;S.res=[];S.wipes=0;S.lapses=0;S.away=0;S.spent=0;S.chat={};S.expl={};S.past=[];qp={};ep={};
   if(!S.file){S.blocks=null;S.layout=null}
   if(S.bg?.key!==bgKey()){S.bg=null;bgP=null}
+  loadPast();
   ensureBg();
   ensureExpl(0);ensureQuestion(0).catch(()=>{});
   goRead(readSec(0));
 }
 async function resume(){
+  if(S.md&&!S.past)loadPast();
   qp={};ep={};bgP=null;if(S.bg&&!S.bg.text)S.bg=null;
   aiReady.then(()=>ensureBg());
   if(S.file?.kind==='pdf'&&!PDF){
@@ -1284,7 +1394,7 @@ function goWrite(){
      <span class="num" id="il" style="font-size:18px"></span><div class="mt"><i id="im"></i></div>
     </div>
     <div class="row" style="margin-top:16px"><button id="sub" class="ink" disabled>我說完了</button><span class="small">${early} 秒後可以提早交;看原文時捲動或點一下也算在動</span></div>
-    <label class="row chk" style="flex-wrap:nowrap"><input id="vo" type="checkbox" ${S.voice?'checked':''}><span>語音模式・停 ${VGRACE} 秒才清空</span></label>
+    <label class="row chk" style="flex-wrap:nowrap"><input id="vo" type="checkbox" ${S.voice?'checked':''}><span>語音模式・停 ${Math.max(VGRACE,S.grace||GRACE)} 秒才清空</span></label>
    </section>
   </div></div>`;
   fillSrc(c);showEx(S.idx);
@@ -1293,9 +1403,10 @@ function goWrite(){
 }
 function wireWrite(q,dur,cb,early=dur/2){
   const ta=$('#ans');
-  W={t0:now(),dur,last:now()+3000,q,cb,early};
-  const bump=()=>{if(W)W.last=now()};
-  ['input','keydown','compositionstart','compositionupdate','compositionend'].forEach(ev=>ta.addEventListener(ev,bump));
+  W={t0:now(),dur,last:now(),go:false,q,cb,early}; // go: the learner has started typing; stopping counts only after that
+  const type=()=>{if(W){W.go=true;W.last=now()}};
+  const bump=()=>{if(W?.go)W.last=now()};
+  ['input','keydown','compositionstart','compositionupdate','compositionend'].forEach(ev=>ta.addEventListener(ev,type));
   ta.addEventListener('paste',e=>{e.preventDefault();toast('不能貼上,請用自己的話打。')});
   const ph=()=>{ta.placeholder=S.voice?'語音模式:用系統聽寫說出來。Mac 連按兩下 fn,Windows 按 Win+H,手機按鍵盤上的麥克風。語言設成中文(台灣)。':'直接開始打,不要停。可以看原文,但要用自己的話。'};ph();
   let ccT;const ccSoon=()=>{clearTimeout(ccT);if(S.voice)ccT=setTimeout(()=>ccLive(ta),900)};
@@ -1334,7 +1445,9 @@ async function goGrade(q,a,voice,raw){
       $('#ga').textContent=a;math($('#ga'));
     }
     const g=await grade(i,q,a,left,gradeCtl.signal,voice);
-    r.rounds.push({q,a,...(voice?{voice:true,raw}:{}),...g});save();goFb();
+    r.rounds.push({q,a,...(voice?{voice:true,raw}:{}),...g});
+    const ty=tally(r);if(ty&&!g.gap&&ty.need.every(n=>ty.got.has(n)))r.rounds[r.rounds.length-1].follow_up='';
+    save();goFb();
   }catch(e){
     if(e?.code==='cancelled')return;
     noteDead(e);$('#gl').textContent='批改失敗';errBox($('#eb'),e,()=>goGrade(q,a,voice,raw));
@@ -1345,25 +1458,32 @@ function goFb(){
   const i=S.idx,r=S.res[i],d=D(),x=r.rounds[r.rounds.length-1];
   const fu=d.fu-(r.rounds.length-1)>0&&x.follow_up?x.follow_up:'';
   const last=i===S.chunks.length-1;
+  const ty=tally(r),blank=!String(x.a||'').trim(),fresh=ty?[...ty.got.values()].filter(g=>g.k===r.rounds.length-1).length:0;
+  const rest=ty?(r.points||[]).filter((p,k)=>!ty.got.has(k+1)):[];
   if(!fu){ensureQuestion(i+1).catch(()=>{});ensureExpl(i+1)}
   const sub=(l,v)=>v==null?'':`<div class="sb"><span>${l}</span><div class="mt"><i style="width:${v*10}%"></i></div><span class="num">${v}</span></div>`;
   $('#main').innerHTML=`<div class="wrap"><div class="grid">
    <section>
     <p class="small">第 ${i+1} / ${S.chunks.length} 段・${r.rounds.length===1?'第一次回答':'追問 '+(r.rounds.length-1)}</p>
-    <div class="score ${x.score<60?'lo':''}">${x.score}</div>
-    <div class="subs">${sub('正確性',x.accuracy)}${sub('完整度',x.coverage)}${sub('自己的話',x.own_words)}</div>
+    ${ty?`<div class="tally"><b>${ty.got.size}</b><span>/ ${ty.need.length} 個要點說到了${fresh&&r.rounds.length>1?`,這次多補了 ${fresh} 個`:''}</span></div>
+    <div class="cells" role="img" aria-label="${ty.need.length} 個要點說到 ${ty.got.size} 個">${[...ty.got.values()].sort((a,b)=>a.k-b.k).map(g=>`<i class="on ${g.k===r.rounds.length-1?'new':''}"></i>`).join('')}${'<i></i>'.repeat(ty.need.length-ty.got.size)}</div>`
+    :blank?'<p class="fbx"><b>這次還沒有留下文字。</b></p>'
+    :`<div class="score ${x.score<60?'lo':''}">${x.score}</div>
+    <div class="subs">${sub('正確性',x.accuracy)}${sub('完整度',x.coverage)}${sub('自己的話',x.own_words)}</div>`}
     <div class="ans" id="ya"></div>
     ${x.voice&&x.raw&&x.raw!==x.a?'<details class="raw"><summary>語音辨識原文(校正前)</summary><div class="ans" id="yr"></div></details>':''}
     ${apHTML(x)}
    </section>
    <section>
+    ${x.back?`<div class="back"><b id="bkw"></b><span class="small" id="bkq"></span></div>`:''}
     <p class="fbx" id="fbt"></p>
-    ${x.gap?'<div class="gap" id="gp"></div>':''}
+    ${ty?.got.size?`<ul class="got">${[...ty.got].sort((a,b)=>b[1].k-a[1].k||a[0]-b[0]).map(([n,g])=>`<li>${esc(r.points[n-1])}${g.k===r.rounds.length-1&&r.rounds.length>1?' <span class="tag">這次補上</span>':''}${g.quote?`<q>${esc(g.quote)}</q>`:''}</li>`).join('')}</ul>`:''}
+    ${x.gap?`<div class="gap">${ty?'<b>還差這一塊</b>':''}<div id="gp"></div></div>`:''}
     <details class="ex" id="rfd" ${fu?'':'open'}><summary>${fu?'參考回答(想先自己答追問,就先不要打開)':'參考回答'}</summary><div id="rf" class="ext"></div></details>
     ${fu?`<div class="fu"><span class="small">追問 ${r.rounds.length} / ${d.fu}</span><p class="q" id="fq"></p></div>
       <div class="row"><button id="nx" class="go">回答追問</button><button id="sk" class="ghost">跳過追問</button></div>`
-     :`<h2 style="margin-top:18px">這段的要點</h2><ul class="pts">${(r.points||[]).map(p=>`<li>${esc(p)}</li>`).join('')}</ul>
-      <p>本段得分 <b class="num" style="font-size:22px">${chunkScore(r)}</b></p>
+     :`${ty?(rest.length?`<details class="ex"><summary>這段其他的要點(${rest.length})</summary><ul class="pts">${rest.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`:'')
+       :`<h2 style="margin-top:18px">這段的要點</h2><ul class="pts">${(r.points||[]).map(p=>`<li>${esc(p)}</li>`).join('')}</ul>`}
       <div class="row"><button id="nx" class="go">${last?'看總結':'下一段 →'}</button><span class="small">Enter</span></div>`}
     ${exHTML()}
     ${askHTML()}
@@ -1372,6 +1492,7 @@ function goFb(){
   if($('#yr'))$('#yr').textContent=x.raw;
   $('#fbt').textContent=x.feedback||'';
   if(x.gap)$('#gp').textContent=x.gap;
+  if(x.back){$('#bkw').textContent='上次卡在「'+x.back.what+'」,這次說清楚了';$('#bkq').textContent='你寫的:「'+x.back.quote+'」'}
   if(fu)$('#fq').textContent=fu;
   bindAppeal(i,x,d.fu-(r.rounds.length-1));
   mathAll();
@@ -1671,7 +1792,7 @@ function math(el){
   if(!el||!MATHRE.test(el.textContent))return;
   loadKatex().then(()=>{if(el.isConnected&&window.renderMathInElement)window.renderMathInElement(el,KXOPT)}).catch(()=>{});
 }
-function mathAll(){document.querySelectorAll('.q span,#fbt,#gp,#fq,#ya,#ga,.pts,.ca,.cq,#ex,.ap').forEach(math)}
+function mathAll(){document.querySelectorAll('.q span,#fbt,#gp,#fq,#ya,#ga,.pts,.got,#bkw,.backs,.ca,.cq,#ex,.ap').forEach(math)}
 
 /* ---------- appeal a grade ---------- */
 let apCtl=null;
@@ -1684,7 +1805,7 @@ function apPrompt(i,x,reason,left){
 
 ---
 上面是原本的批改任務。原本的批改結果是:
-${JSON.stringify({score:x.score,accuracy:x.accuracy,coverage:x.coverage,own_words:x.own_words,feedback:x.feedback,gap:x.gap})}
+${JSON.stringify({score:x.score,accuracy:x.accuracy,coverage:x.coverage,own_words:x.own_words,feedback:x.feedback,gap:x.gap,asked:x.asked,hits:x.hits})}
 
 學習者認為這個批改不對,理由是:
 """
@@ -1693,10 +1814,10 @@ ${reason}
 
 請重新獨立判斷一次。先對照原文和頁面圖,確認申訴理由是否成立。不要為了維護原本的批改而辯護,也不要只因為學習者不滿就加分。
 reply 用繁體中文兩三句,直接回應申訴理由:成立就說原本哪裡判錯;不成立就引用原文說明原因。
-改用下面的格式,只回 JSON:{"upheld":true 或 false,"reply":"…","score":0到100的整數,"accuracy":0到10,"coverage":0到10,"own_words":0到10,"feedback":"…","gap":"…","follow_up":"…"}`;
+改用下面的格式,只回 JSON:{"upheld":true 或 false,"reply":"…","score":0到100的整數,"accuracy":0到10,"coverage":0到10,"own_words":0到10,"feedback":"…","gap":"…","follow_up":"…",${GOTFMT}}`;
 }
 function apHTML(x){
-  return `<div class="appeal">${x.appeal?`<div class="ap"><p class="small">你的申訴:<span id="apr"></span></p><p id="apy"></p>${x.appeal.upheld?`<p class="small">申訴成立:原本 ${x.appeal.from} 分,改為 ${x.score} 分</p>`:'<p class="small">申訴不成立,分數不變</p>'}</div>`:''}
+  return `<div class="appeal">${x.appeal?`<div class="ap"><p class="small">你的申訴:<span id="apr"></span></p><p id="apy"></p>${x.appeal.upheld?`<p class="small">申訴成立,已經重新批改</p>`:'<p class="small">申訴不成立,結果不變</p>'}</div>`:''}
    <button id="apb" class="ghost">這題批改不對</button>
    <form id="apf" hidden><textarea id="apt" rows="3" placeholder="說說哪裡判錯了,例如:我第二句其實有講到成本最小化"></textarea><div class="row" style="margin-top:8px"><button class="ink" id="aps">送出申訴</button><span class="small" id="apm"></span></div></form></div>`;
 }
@@ -1713,7 +1834,7 @@ function bindAppeal(i,x,left){
       if(!g||typeof g.upheld!=='boolean')throw{code:'invalid_json'};
       const n=(v,m,old)=>v==null||!Number.isFinite(+v)?old:clamp(Math.round(+v),0,m);
       const from=x.appeal?.from??x.score;
-      if(g.upheld)Object.assign(x,{score:n(g.score,100,x.score),accuracy:n(g.accuracy,10,x.accuracy),coverage:n(g.coverage,10,x.coverage),own_words:n(g.own_words,10,x.own_words),feedback:String(g.feedback||x.feedback),gap:String(g.gap??''),follow_up:left>0?String(g.follow_up||''):''});
+      if(g.upheld)Object.assign(x,{score:n(g.score,100,x.score),accuracy:n(g.accuracy,10,x.accuracy),coverage:n(g.coverage,10,x.coverage),own_words:n(g.own_words,10,x.own_words),feedback:String(g.feedback||x.feedback),gap:String(g.gap??''),follow_up:left>0?String(g.follow_up||''):'',...(Array.isArray(g.asked)&&g.asked.length?(({asked,hits,back})=>({asked,hits,back:back||x.back||null}))(gotOf(i,g,x.a)):{})});
       x.appeal={reason,reply:String(g.reply||''),upheld:g.upheld,from};
       save();if(S.phase==='fb'&&S.idx===i)goFb();
     }catch(err){
@@ -1731,7 +1852,7 @@ function buildMd(o){
     const rc=o.recall?.score!=null?`## 閉卷回想(${o.recall.score} 分)\n${o.recall.a||'(空白)'}\n\n> ${o.recall.feedback}${o.recall.missed?.length?'\n> 漏掉:'+o.recall.missed.join(';'):''}${o.recall.wrong?.length?'\n> 記錯:'+o.recall.wrong.join(';'):''}\n\n`:'';
     const pv=o.prior&&o.depth!=='skim'?`接續略讀${o.prior.why?'・精讀理由:'+o.prior.why:''}\n\n`:'';
     const bgmd=o.bg?.text?`## 背景卡\n${o.bg.text}\n\n`:'';
-    return `# ${o.title||'閱讀筆記'}\n深度:${DEPTH[o.depth].name}・${new Date(o.rid||Date.now()).toLocaleDateString("sv")}・理解 ${avgOf(o)}・專注 ${focusOf(o)}${o.recall?.score!=null?'・閉卷回想 '+o.recall.score:''}\n\n`+pv+vd+rc+bgmd+o.res.map((r,k)=>r?.rounds?.length?`## 第 ${k+1} 段${o.chunks[k]?.sec?'・'+o.chunks[k].sec:stageTag(o.chunks[k])}(${chunkScore(r)} 分)\n`+r.rounds.map(x=>`**Q:** ${x.q}\n\n${x.a||'(空白)'}\n\n> ${x.feedback}${x.gap?'\n> 缺口:'+x.gap:''}${x.appeal?`\n> 申訴:${x.appeal.reason}\n> 回覆:${x.appeal.reply}`:''}${x.ref?`\n\n**參考回答:**\n\n${x.ref}`:''}`).join('\n\n')+`\n\n要點:\n${(r.points||[]).map(p=>'- '+p).join('\n')}\n`+(o.expl?.[k]?.text?`\n**Claude 的解釋:**\n\n${stripSvg(o.expl[k].text)}\n`:'')+(o.chat?.[k]||[]).filter(m=>m.a).map(m=>`\n**問 Claude:** ${m.q}\n\n${m.a}\n`).join(''):'').join('\n');
+    return `# ${o.title||'閱讀筆記'}\n深度:${DEPTH[o.depth].name}・${new Date(o.rid||Date.now()).toLocaleDateString("sv")}・理解 ${avgOf(o)}・專注 ${focusOf(o)}${o.recall?.score!=null?'・閉卷回想 '+o.recall.score:''}\n\n`+pv+vd+rc+bgmd+o.res.map((r,k)=>r?.rounds?.length?`## 第 ${k+1} 段${o.chunks[k]?.sec?'・'+o.chunks[k].sec:stageTag(o.chunks[k])}(${chunkScore(r)} 分)\n`+r.rounds.map(x=>`**Q:** ${x.q}\n\n${x.a||'(空白)'}\n\n> ${x.feedback}${x.gap?'\n> 缺口:'+x.gap.replace(/\s*\n\s*/g,' '):''}${x.back?'\n> 補回來:'+x.back.what+'(「'+x.back.quote+'」)':''}${x.appeal?`\n> 申訴:${x.appeal.reason}\n> 回覆:${x.appeal.reply}`:''}${x.ref?`\n\n**參考回答:**\n\n${x.ref}`:''}`).join('\n\n')+`\n\n要點:\n${(ty=>(r.points||[]).map((p,n)=>'- '+(ty?(ty.got.has(n+1)?'✓ ':ty.need.includes(n+1)?'還差:':'(沒問到)'):'')+p).join('\n'))(tally(r))}\n`+(o.expl?.[k]?.text?`\n**Claude 的解釋:**\n\n${stripSvg(o.expl[k].text)}\n`:'')+(o.chat?.[k]||[]).filter(m=>m.a).map(m=>`\n**問 Claude:** ${m.q}\n\n${m.a}\n`).join(''):'').join('\n');
 }
 let recP=Promise.resolve(),recBad=false;
 const inStore=(mode,fn)=>idb().then(db=>new Promise((ok,no)=>{const t=db.transaction('f',mode),q=fn(t.objectStore('f'));t.oncomplete=()=>{db.close();ok(q?.result)};t.onerror=t.onabort=()=>{db.close();no(t.error)}}));
@@ -1811,11 +1932,14 @@ function goDone(){
   const skips=S.res.filter(r=>r?.skip).length;
   const avg=sc.length?Math.round(sc.reduce((a,b)=>a+b,0)/sc.length):0;
   const focus=Math.max(0,100-8*S.wipes-4*S.lapses-6*S.away);
-  const gaps=S.res.map((r,k)=>({k,g:r?.rounds?.map(x=>x.gap).filter(Boolean).pop()})).filter(o=>o.g);
+  const cl=closed(),ts=S.res.map(tally).filter(Boolean),gotN=ts.reduce((a,t)=>a+t.got.size,0),needN=ts.reduce((a,t)=>a+t.need.length,0);
+  const backs=S.res.flatMap((r,k)=>(r?.rounds||[]).filter(x=>x.back).map(x=>({k,w:x.back.what})));
+  const gaps=S.res.map((r,k)=>({k,g:ts.length?lastGap(r):r?.rounds?.map(x=>x.gap).filter(Boolean).pop()})).filter(o=>o.g&&!cl.has('c'+o.k));
   $('#main').innerHTML=`<div class="wrap">
    <h1>${sc.length<S.chunks.length-skips?`讀了 ${sc.length} / ${S.chunks.length-skips} 段`:'整份讀完了'}</h1>
    ${unfinished(S)?`<div class="file"><b>停在第 ${S.idx+1} / ${S.chunks.length} 段,還沒讀完</b><button id="goon" class="go">繼續剛剛的進度 →</button></div>`:''}
    <div class="big">
+    ${needN?`<div><small>說到的要點</small><span class="num">${gotN}/${needN}</span></div>`:''}
     <div><small>理解分數</small><span class="num" style="${avg<60?'color:var(--red)':''}">${avg}</span></div>
     <div><small>專注度</small><span class="num">${focus}</span></div>
     <div><small>被清空</small><span class="num">${S.wipes}</span></div>
@@ -1829,7 +1953,7 @@ function goDone(){
     <div class="row" id="tdw" style="margin-top:12px" ${S.verdict?.v==='deep'?'':'hidden'}><button id="todeep" class="go">開始精讀這篇 →</button><span class="small">會帶入略讀的回答,精讀不重複問同樣的角度</span></div></section>`:''}
    <div class="grid">
     <section><h2>每段分數</h2><div class="bars">${S.chunks.map((c,k)=>{const v=chunkScore(S.res[k]);return `<div class="br"><span class="small">${k+1}</span><div class="t">${v==null?'':`<i class="${v<60?'lo':''}" style="width:${v}%"></i>`}<span>${esc(S.res[k]?.skip?'不出題:'+S.res[k].reason:(secName(c)||c.t||'(頁面圖)').slice(0,60))}</span></div><span class="num">${v??(S.res[k]?.skip?'略':'—')}</span></div>`}).join('')}</div></section>
-    <section><h2>最該回頭看的地方</h2>${gaps.length?`<ul class="pts">${gaps.map(o=>`<li><b>第 ${o.k+1} 段</b>:${esc(o.g)}</li>`).join('')}</ul>`:'<p>沒有明顯的缺口。</p>'}
+    <section>${backs.length?`<h2>之前卡住,這次說清楚了</h2><ul class="pts backs">${backs.map(b=>`<li>${esc(b.w)}(第 ${b.k+1} 段)</li>`).join('')}</ul>`:''}<h2>最該回頭看的地方</h2>${gaps.length?`<ul class="pts">${gaps.map(o=>`<li><b>第 ${o.k+1} 段</b>:${esc(o.g)}</li>`).join('')}</ul>`:'<p>沒有明顯的缺口。</p>'}
      <p class="small">專注度 = 100 − 8×被清空 − 4×停筆沒字 − 6×切走視窗</p>
      <div class="row" style="margin-top:16px"><button id="dl" class="ink" data-dl ${DL?'':'hidden'}>下載筆記 .md</button><button id="cp">複製筆記</button><button id="again">同一份再讀一次</button><button id="new" class="go">讀新的一份</button></div>
      <p class="small" style="margin-top:10px">這份問答已自動存在這個瀏覽器,也會同步到雲端。首頁的「讀過的紀錄」可以再看。</p><div id="cpo"></div>
@@ -1881,7 +2005,7 @@ function recallWrite(sec){
      <span class="num" id="il" style="font-size:18px"></span><div class="mt"><i id="im"></i></div>
     </div>
     <div class="row" style="margin-top:16px"><button id="sub" class="ink" disabled>我說完了</button><span class="small">${Math.round(sec/2)} 秒後可以提早交</span></div>
-    <label class="row chk" style="flex-wrap:nowrap"><input id="vo" type="checkbox" ${S.voice?'checked':''}><span>語音模式・停 ${VGRACE} 秒才清空</span></label>
+    <label class="row chk" style="flex-wrap:nowrap"><input id="vo" type="checkbox" ${S.voice?'checked':''}><span>語音模式・停 ${Math.max(VGRACE,S.grace||GRACE)} 秒才清空</span></label>
    </section></div>`;
   $('#qq').textContent=`這篇在講什麼?問題、方法怎麼做、結果。`;
   wireWrite(RECALL_Q,sec*1000,a=>goRecallGrade(a,S.voice&&!!a));
@@ -2083,15 +2207,16 @@ function tick(){
     if(rem<=0)endRead();
   }else if(T.kind==='write'&&W){
     const rem=Math.max(0,W.dur-(t-W.t0));
-    const idle=Math.max(0,t-W.last),g=(S.voice?VGRACE:GRACE)*1000;
+    if(!W.go&&t-W.t0>=START_MAX*1000){S.lapses++;toast('快開始打字!');W.go=true;W.last=t}
+    const idle=W.go?Math.max(0,t-W.last):0,g=graceSec()*1000;
     document.documentElement.style.setProperty('--d',clamp((idle-1200)/(g-1200),0,1).toFixed(3));
     const s=Math.ceil(rem/1000);
     $('#tl').textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
     $('#tm').style.width=$('#tb').style.width=(rem/W.dur*100)+'%';
-    $('#il').textContent=idle<400?'書寫中':`停 ${(idle/1000).toFixed(1)}s`;
+    $('#il').textContent=!W.go?'讀題中':idle<400?'書寫中':`停 ${(idle/1000).toFixed(1)}s`;
     $('#im').style.width=(clamp(idle/g,0,1)*100)+'%';
     $('#sub').disabled=t-W.t0<W.early;
-    if(idle>=g){
+    if(W.go&&idle>=g){
       const ta=$('#ans');
       if(ta.value.trim()){ta.value='';S.wipes++;const p=$('#pad');p.classList.remove('flash');void p.offsetWidth;p.classList.add('flash');toast('停太久,文字被清空了。繼續打!')}
       else{S.lapses++;toast('快開始打字!')}
