@@ -13,10 +13,12 @@ const meanScore=o=>{const v=o.res.map(chunkScore).filter(x=>x!=null);return v.le
 function logReading(o,at=Date.now()){
   if(!answered(o))return;
   const one=(t,n)=>{t=String(t||'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,n)+'…':t};
-  const rec={id:o.sid,at,title:one(o.title||'未命名',120),depth:o.depth,done:o.res.filter(handled).length,n:o.chunks.length,avg:meanScore(o),...(o.recall?.score!=null?{recall:o.recall.score}:{}),
+  const rec={id:o.sid,at,title:one(o.title||'未命名',120),...(o.unit?{unit:o.unit}:{}),depth:o.depth,done:o.res.filter(handled).length,n:o.chunks.length,avg:meanScore(o),...(o.recall?.score!=null?{recall:o.recall.score}:{}),
     items:o.res.map((r,k)=>r?.rounds?.length?{k,v:chunkScore(r),q:one(r.rounds[0].q,140),g:one(lastGap(r),140)}:null).filter(Boolean)};
   saveLog([rec,...loadLog().filter(r=>r.id!==rec.id)]);
 }
+// earlier readings and the gaps they left, newest first (for gaps that a later reading may close)
+const pastRecs=async()=>loadLog().sort((a,b)=>b.at-a.at).map(r=>({id:r.id,title:r.title,unit:r.unit,gaps:r.items.map(x=>x.g).filter(Boolean)}));
 const logDay=t=>{const d=new Date(t);return `${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`};
 const logLine=r=>`${logDay(r.at)}・${DEPTH[r.depth]?.name||''}・${r.done} / ${r.n} 段・理解 ${r.avg}${r.recall!=null?`・閉卷回想 ${r.recall}`:''}`;
 const logMd=r=>`# ${r.title}\n${logLine(r)}\n\n`+r.items.map(x=>`- 第 ${x.k+1} 段(${x.v} 分)${x.q}${x.g?`\n  - 缺口:${x.g}`:''}`).join('\n')+'\n';

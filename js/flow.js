@@ -12,14 +12,16 @@ async function start(){
   qStarted();
   if(!S.title&&S.chunks[0].md)S.title=mdTitle(S.text);
   if(!S.title)S.title=(S.text.trim().split('\n')[0]||'').slice(0,30);
-  S.verdict=null;S.recall=null;S.work=0;S.idx=0;S.res=[];S.wipes=0;S.lapses=0;S.away=0;S.idle=0;S.spent=0;S.chars=0;S.streak=0;S.best=0;S.cw=false;S.ms='';S.chat={};S.expl={};qp={};ep={};
+  S.verdict=null;S.recall=null;S.work=0;S.idx=0;S.res=[];S.wipes=0;S.lapses=0;S.away=0;S.idle=0;S.spent=0;S.chars=0;S.streak=0;S.best=0;S.cw=false;S.ms='';S.chat={};S.expl={};S.past=[];qp={};ep={};
   if(!S.file){S.blocks=null;S.layout=null}
   if(S.bg?.key!==bgKey()){S.bg=null;bgP=null}
+  loadPast();
   ensureExpl(0);ensureQuestion(0).catch(()=>{}).then(()=>ensureBg());
   goRead(readSec(0));
 }
 async function resume(){
   qp={};ep={};bgP=null;if(S.bg&&!S.bg.text)S.bg=null;
+  if(S.md&&!S.past)loadPast();
   aiReady.then(()=>ensureBg());
   if(S.file?.kind==='pdf'&&!PDF){
     $('#main').innerHTML=`<div class="wrap narrow">${ui.wait('載入上次的 PDF…')}</div>`;
@@ -183,6 +185,7 @@ async function goGrade(q,a,voice,raw){
     let fa=a;
     if(voice&&g.fixed){const t=(await toTW(g.fixed.trim()));if(!live())return;if(t&&t.length<=a.length*1.6+40&&t.length>=a.length*.5)fa=t}
     delete g.fixed;
+    const ty=pointTally({points:S.res[i].points,rounds:[...r.rounds,g]});if(ty&&!g.gap&&ty.need.every(n=>ty.got.has(n)))g.follow_up='';   // every point asked about is covered: nothing to follow up
     r.rounds.push({q,a:fa,...(voice?{voice:true,raw}:{}),...g});save();goFb();
   }catch(e){
     if(e?.code==='cancelled'||!live())return;
@@ -194,6 +197,11 @@ function goFb(){
   const i=S.idx,r=S.res[i],d=D(),x=r.rounds[r.rounds.length-1],up=r.rounds.length>1?x.score-r.rounds[r.rounds.length-2].score:0;
   const fu=d.fu-(r.rounds.length-1)>0&&x.follow_up?x.follow_up:'';
   const last=i===S.chunks.length-1;
+  const ty=pointTally(r),fresh=ty?[...ty.got.values()].filter(g=>g.k===r.rounds.length-1).length:0;
+  const rest=ty?(r.points||[]).filter((p,k)=>!ty.got.has(k+1)):[];
+  // what the answer covered, each with a quote from the learner; points not covered yet stay hidden while a follow-up is open
+  const got=ty?[...ty.got].sort((a,b)=>b[1].k-a[1].k||a[0]-b[0]):[];
+  const gotHTML=got.length?`<h2 class="sec">你說到的要點(${ty.got.size} / ${ty.need.length}${fresh&&r.rounds.length>1?`・這次多補了 ${fresh} 個`:''})</h2><ul class="pts got">${got.map(([n,g])=>`<li>${esc(r.points[n-1])}${g.k===r.rounds.length-1&&r.rounds.length>1?' <span class="tag">這次補上</span>':''}${g.quote?`<q>${esc(g.quote)}</q>`:''}</li>`).join('')}</ul>`:'';
   if(!fu){ensureQuestion(i+1).catch(()=>{});ensureExpl(i+1)}
   $('#main').innerHTML=`<div class="wrap col fbp">
    <p class="small">第 ${i+1} / ${S.chunks.length} 段・${r.rounds.length===1?'第一次回答':'追問 '+(r.rounds.length-1)}</p>
@@ -202,11 +210,14 @@ function goFb(){
    ${apHTML(x)}
    ${ui.question(x.q,{label:r.rounds.length>1?`追問 ${r.rounds.length-1} 的題目`:'題目'})}
    ${ui.mine(x,'語音辨識原文(校正前)')}
+   ${x.back?`<p class="back"><b id="bkw"></b><span class="small" id="bkq"></span></p>`:''}
    ${x.good?ui.good():''}
    ${x.gap?ui.gap():''}
    <p class="fbx" id="fbt"></p>
+   ${gotHTML}
+   <details class="ex" id="rfd"${fu?'':' open'}><summary>${fu?'參考回答(想先自己答追問,就先不要打開)':'參考回答'}</summary><div id="rf" class="ext"></div></details>
    ${fu?`<section class="fu"><p class="small">追問 ${r.rounds.length} / ${d.fu}</p><p class="q" id="fq"></p></section>`
-    :`${ui.list('這段的要點',r.points)}<p>本段得分 <b class="num">${chunkScore(r)}</b></p>`}
+    :`${ty?(rest.length?`<details class="raw"><summary>${got.length?'這段其他的要點':'這段的要點'}(${rest.length})</summary><ul class="pts">${rest.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`:''):ui.list('這段的要點',r.points)}<p>本段得分 <b class="num">${chunkScore(r)}</b></p>`}
    ${ui.actions((fu?`${ui.button('回答追問',{id:'nx',kind:'go'})}${ui.button('跳過追問',{id:'sk',kind:'ghost'})}`
      :`${ui.button(last?'看總結':'下一段',{id:'nx',kind:'go'})}<span class="small">Enter</span>`)+(S.guard?'<span class="small idle-msg" id="im" aria-live="polite"></span><i class="idle-line" id="il"></i>':''),{sticky:true})}
    ${exHTML(false)}
@@ -218,6 +229,7 @@ function goFb(){
   $('#fbt').textContent=x.feedback||'';
   if(x.gap)$('#gp').textContent=x.gap;
   if(x.good)$('#gdt').textContent=x.good;
+  if(x.back){$('#bkw').textContent='上次卡在「'+x.back.what+'」,這次說清楚了。';$('#bkq').textContent=' 你寫的:「'+x.back.quote+'」'}
   if(fu)$('#fq').textContent=fu;
   bindAppeal(i,x,d.fu-(r.rounds.length-1));
   mathAll();
@@ -226,6 +238,56 @@ function goFb(){
   $('#nx').onclick=leave(fu?goWrite:nextChunk);
   const sk=$('#sk');if(sk)sk.onclick=()=>{x.follow_up='';save();goFb()};
   bindAsk();showEx(i);
+  refNow=x;ensureRef(i,x);showRef();
   $('#nx').focus();
   T=S.guard?{kind:'fb',last:now(),lim:idleLimit($('.fbp').querySelectorAll('.ans,.good,.fbx,.gap,.fu,.pts')),n:0,st:''}:null;
+}
+
+/* ---------- reference answer for a graded question (its own request, so older graded answers get one too) ---------- */
+let refNow=null;const refJob=new WeakMap();
+function refPrompt(i,x){
+  const c=S.chunks[i],r=S.res[i],k=r.rounds.indexOf(x),prev=earlier(i,false);
+  const hist=r.rounds.slice(0,k).map((y,j)=>`問${j+1}:${y.q}\n答${j+1}:${cut(y.a,400)||'(空白)'}`).join('\n');
+  return `你是費曼學習法的家教。學習者讀完下面這段,回答了一題,也看過批改。請寫一份「參考回答」,讓學習者對照自己漏了什麼。
+- 直接回答「這一題」,寫成一份會拿高分的回答。題目要求舉例或計算時,把例子或計算完整做一遍。
+- 控制在 3 到 6 句,像學習者自己會寫的話,講給聰明但沒讀過這份文件的高中生聽。不要照抄原文。
+- 內容要以原文和頁面圖為準。批改指出的缺漏,要在回答裡補上。題目沒問的不要多寫。
+- 只輸出回答本身,不要開場白,不要評論學習者的回答。
+${STE}
+${bgBlock()}${prev?'\n前面段落:\n'+prev+'\n':''}
+本段原文:
+"""
+${forAI(c).slice(0,6000)||NOTEXT}
+"""
+本段關鍵要點:${(r.points||[]).join(';')}
+${hist?'\n本段之前的問答:\n'+hist+'\n':''}
+這一題:${x.q}
+學習者的回答:
+"""
+${x.a||'(空白)'}
+"""
+批改:${x.feedback||''}${x.gap?'\n缺漏:'+x.gap:''}`;
+}
+function ensureRef(i,x){
+  if(x.ref||refJob.has(x))return;
+  const job={text:''};refJob.set(x,job);
+  (async()=>{
+    try{
+      await aiReady;
+      const r=await askText(i,refPrompt(i,x),{cache:false,...OPUS,effort:'low',onText:({text})=>{job.text=text;if(refNow===x)showRef()}});
+      if(!r.text?.trim())throw{code:'upstream_error'};
+      x.ref=r.text.trim();refJob.delete(x);
+      if(S.res[i]?.rounds?.includes(x))save();
+    }catch(e){noteDead(e);job.err=errText(e)}
+    if(refNow===x)showRef();
+  })();
+}
+function showRef(){
+  const el=$('#rf'),x=refNow;if(!el||!x)return;
+  const job=refJob.get(x);
+  el.textContent=x.ref||(job?.err?job.err+' ':job?.text)||'正在寫參考回答…';
+  if(!x.ref&&job?.err){
+    const b=document.createElement('button');b.type='button';b.className='ghost';b.textContent='再試一次';
+    const i=S.idx;b.onclick=()=>{refJob.delete(x);ensureRef(i,x);showRef()};el.append(b);
+  }else math(el);
 }

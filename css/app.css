@@ -122,6 +122,13 @@ button.ghost:hover:not(:disabled){color:var(--ink);border-color:transparent}
 .good b{flex:none;font-size:var(--t-sm);color:var(--mute);line-height:calc(1.8*var(--t-base))}
 .srow+.up{margin-top:calc(-1*var(--s-2))}
 .gap{background:var(--panel);border-radius:var(--r-2);padding:var(--s-3) var(--s-4);margin:var(--s-4) 0}
+.back{background:var(--panel);border-radius:var(--r-2);padding:var(--s-3) var(--s-4);margin:var(--s-4) 0}
+.back b{display:block}
+.got{list-style:none;padding:0}
+.got li{padding-left:1.6em;position:relative;margin-bottom:var(--s-3)}
+.got li::before{content:"✓";position:absolute;left:0;font-weight:900}
+.got q{display:block;color:var(--mute);font-size:var(--t-sm);margin-top:2px}
+.got .tag{font-size:var(--t-sm);font-weight:700}
 .gap h3{font-size:var(--t-sm);margin-bottom:var(--s-1)}
 .gap p{margin:0}
 .fu{border-top:1px solid var(--line);padding-top:var(--s-4);margin-top:var(--s-5)}

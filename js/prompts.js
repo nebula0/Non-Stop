@@ -53,7 +53,8 @@ ${bgBlock()}
 """
 ${forAI(c).slice(0,6000)||NOTEXT}
 """
-本段關鍵要點:${(r.points||[]).join(';')}
+本段關鍵要點(編號供 asked 和 hits 使用):
+${(r.points||[]).map((p,k)=>`${k+1}. ${p}`).join('\n')}
 ${pr?'\n學習者之前略讀這篇時寫過的內容(背景,不評分;略讀時已經正確寫過的視為已經理解):\n'+pr+'\n':''}${prev?'\n前面段落的題目與學習者寫過的內容(背景,不評分):\n'+prev+'\n':''}${hist?'\n本段之前幾輪的問答:\n'+hist+'\n':''}
 本輪問題:${q}
 本輪回答:
@@ -74,9 +75,52 @@ ${fuRule}
 - good:這個回答裡最有價值的一點,只寫一句。要具體:引用或點出學習者寫的那個想法,說明它為什麼對、抓到了什麼關鍵。這是追問輪時,有補上前一輪的缺口就優先講這個。不要寫「很棒」「不錯」「繼續加油」這類空話,不要加「但是」。只有部分正確時,就只講正確的那部分;完全沒有正確的內容就給空字串,不要硬找優點。
 - gap:本輪問題範圍內最關鍵的誤解或遺漏,一句;沒有就空字串。
 - feedback:重點放在怎麼改,一到兩句,不要再重複稱讚,也不要只重述 gap。說清楚該補哪個因果、條件或步驟,或哪句話該怎麼修正,讓學習者知道下一次怎麼講會更好。${left>0?'如果會追問,只指出方向,不要把追問的答案講出來。':''}沒有 gap 時,給一個可以講得更深或更精準的方向。語氣平實,就事論事。
+${GOTRULE(i)}
 good、feedback、gap、follow_up 裡的數學式一律用 LaTeX:行內用 $...$,獨立一行用 $$...$$。不要用 Unicode 符號拼湊上下標或分數。
 ${voice?`另外在 JSON 最後加 "fixed":還原後的回答。規則:只修辨識錯誤,把聽錯的術語、縮寫、方法名稱改成原文寫法(例如「T N S」「踢恩欸斯」改成「TNS」),修同音錯字、補標點,用繁體中文(台灣用語),英文術語照原文;不補充內容,不修正觀念錯誤,不改寫句子,學習者說錯的地方保持說錯;可以刪掉語助詞。
-`:''}只回 JSON,欄位依這個順序:{"score":0到100的整數,"accuracy":0到10,"coverage":0到10,"own_words":0到10,"good":"…","gap":"…","feedback":"…","follow_up":"…"${voice?',"fixed":"…"':''}}`;
+`:''}只回 JSON,欄位依這個順序:{"score":0到100的整數,"accuracy":0到10,"coverage":0到10,"own_words":0到10,"good":"…","gap":"…","feedback":"…","follow_up":"…",${GOTFMT}${voice?',"fixed":"…"':''}}`;
+}
+/* ---------- which key points the answer covered; gaps from earlier chunks and records that this answer may close ---------- */
+const bareTx=t=>String(t||'').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase();
+const inAnswer=(q,a)=>{const b=bareTx(q);return b.length>=2&&bareTx(a).includes(b)};   // a quote counts only when it really occurs in the answer
+function pointTally(r){
+  const n=(r?.points||[]).length,rs=r?.rounds||[],first=rs.find(x=>x.asked?.length),got=new Map();
+  rs.forEach((x,k)=>(x.hits||[]).forEach(h=>{if(h.i>=1&&h.i<=n&&!got.has(h.i))got.set(h.i,{quote:h.quote,k})}));
+  const need=[...new Set([...(first?.asked||[]),...got.keys()])].filter(i=>i>=1&&i<=n).sort((a,b)=>a-b);
+  return need.length?{need,got}:null;
+}
+const closed=()=>new Set(S.res.flatMap(r=>(r?.rounds||[]).map(x=>x.back?.id).filter(Boolean)));
+function backCands(i){
+  const used=closed(),out=[];
+  for(let k=0;k<i;k++){const g=lastGap(S.res[k]);if(g)out.push({id:'c'+k,g:cut(g,140)})}
+  (S.past||[]).forEach((p,k)=>out.push({id:'p'+k,g:p.g}));
+  return out.filter(c=>!used.has(c.id));
+}
+// gaps left in the last two other lecture records, so a later lecture can show that one of them is now closed
+async function loadPast(){
+  const sid=S.sid;S.past=[];if(!S.md)return;
+  try{
+    const rs=(await pastRecs()).filter(x=>x.id!==sid&&(x.unit||/單元/.test(x.title||''))&&x.title!==S.title).slice(0,2),out=[];
+    for(const x of rs)for(const g of x.gaps||[])out.push({g:cut(g,140)});
+    if(S.sid===sid){S.past=out.slice(0,16);save()}
+  }catch(e){console.error(e)}
+}
+const GOTRULE=i=>{
+  if(!(S.res[i]?.points||[]).length)return '';
+  const cs=backCands(i);
+  return `另外記錄學習者「拿到了什麼」,依上面的編號看「本段關鍵要點」:
+- asked:本輪問題要求回答到的要點編號。題目沒問到的不要列。至少一個。
+- hits:學習者在本輪回答裡真的說對的要點。i 是編號,quote 從本輪回答逐字抄出最能證明的一小段(30 字以內,不改字)。意思對就算,不要求術語;說錯、只說到一半、只是重複題目的都不算。沒有就空陣列。題目沒問但學習者主動說對的也可以列。
+- 追問只針對 asked 裡還沒說對的要點。
+${cs.length?`- back:學習者之前留下的缺口列在下面。本輪回答如果真的把其中一個觀念說對了,而且是同一個觀念,就回那一個的 id、what(那個觀念,15 字以內)和 quote(從本輪回答逐字抄)。只是提到同一個詞不算。沒有把握就回 null。
+${cs.map(c=>`  ${c.id}:${c.g}`).join('\n')}`:'- back 一律回 null。'}`;
+};
+const GOTFMT='"asked":[1,2],"hits":[{"i":1,"quote":"…"}],"back":null 或 {"id":"…","what":"…","quote":"…"}';
+function gotOf(i,g,a){
+  const n=(S.res[i]?.points||[]).length,ok=v=>Number.isInteger(+v)&&+v>=1&&+v<=n;
+  const hits=(Array.isArray(g.hits)?g.hits:[]).filter(h=>ok(h?.i)).map(h=>({i:+h.i,quote:inAnswer(h.quote,a)?String(h.quote).trim():''}));
+  const b=g.back,back=b&&b.what&&inAnswer(b.quote,a)&&backCands(i).some(c=>c.id===b.id)?{id:b.id,what:cut(b.what,30),quote:String(b.quote).trim()}:null;
+  return{asked:[...new Set((Array.isArray(g.asked)?g.asked:[]).filter(ok).map(Number))],hits,back};
 }
 async function askQuestion(i){
   if(!AI)throw{code:aiState==='dead'?'not_granted':'upstream_error'};
@@ -101,5 +145,5 @@ async function grade(i,q,a,left,signal,voice,onText){
   const r=await askJSON(i,gPrompt(i,q,a,left,voice),{signal,cache:false,...OPUS,effort:'low',...(onText?{onText}:{})});
   if(!r||!Number.isFinite(+r.score))throw{code:'invalid_json'};
   const n=(v,m)=>v==null||!Number.isFinite(+v)?null:clamp(Math.round(+v),0,m);
-  return{score:n(r.score,100),accuracy:n(r.accuracy,10),coverage:n(r.coverage,10),own_words:n(r.own_words,10),good:String(r.good||''),feedback:String(r.feedback||''),gap:String(r.gap||''),follow_up:left>0&&+r.score<D().thresh?String(r.follow_up||''):'',...(voice&&typeof r.fixed==='string'?{fixed:r.fixed}:{})};
+  return{score:n(r.score,100),accuracy:n(r.accuracy,10),coverage:n(r.coverage,10),own_words:n(r.own_words,10),good:String(r.good||''),feedback:String(r.feedback||''),gap:String(r.gap||''),follow_up:left>0&&+r.score<D().thresh?String(r.follow_up||''):'',...gotOf(i,r,a),...(voice&&typeof r.fixed==='string'?{fixed:r.fixed}:{})};
 }
