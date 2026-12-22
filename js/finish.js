@@ -83,13 +83,21 @@ function reviewMd(gaps){
   return `# ${S.title||'閱讀筆記'}:最該回頭看的地方\n${day}\n\n`+gaps.map(o=>{const r=S.res[o.k]||{};
     return `## 第 ${o.k+1} 段(${o.v} 分)\n${r.q?`**題目:** ${r.q}\n\n`:''}**缺口:** ${o.g}\n${(r.points||[]).length?`\n要點:\n${r.points.map(p=>'- '+p).join('\n')}\n`:''}`}).join('\n');
 }
-function notesFull({avg,focus}){
-  const vd=S.verdict?.v||S.verdict?.why?`## 篩選卡\n判斷:${(VERDICT.find(x=>x[0]===S.verdict.v)||[,'(未選)'])[1]}\n理由:${S.verdict.why||'(未填)'}\n\n`:'';
-  const rc=S.recall?.score!=null?`## 閉卷回想(${S.recall.score} 分)\n${S.recall.a||'(空白)'}\n\n> ${S.recall.feedback}${S.recall.missed?.length?'\n> 漏掉:'+S.recall.missed.join(';'):''}${S.recall.wrong?.length?'\n> 記錯:'+S.recall.wrong.join(';'):''}\n\n`:'';
-  const pv=S.prior&&S.depth!=='skim'?`接續略讀${S.prior.why?'・精讀理由:'+S.prior.why:''}\n\n`:'';
-  const bgmd=S.bg?.text?`## 背景卡\n${S.bg.text}\n\n`:'';
-  return `# ${S.title||'閱讀筆記'}\n深度:${D().name}・理解 ${avg}・專注 ${focus}${S.recall?.score!=null?'・閉卷回想 '+S.recall.score:''}\n\n`+pv+vd+rc+bgmd+S.res.map((r,k)=>r?.rounds?.length?`## 第 ${k+1} 段${stageTag(S.chunks[k])}(${chunkScore(r)} 分)\n`+r.rounds.map(x=>`**Q:** ${x.q}\n\n${x.a||'(空白)'}\n\n> ${x.good?'答得好:'+x.good+'\n> ':''}${x.feedback}${x.gap?'\n> 缺口:'+x.gap:''}${x.appeal?`\n> 申訴:${x.appeal.reason}\n> 回覆:${x.appeal.reply}`:''}`).join('\n\n')+`\n\n要點:\n${(r.points||[]).map(p=>'- '+p).join('\n')}\n`+(S.expl?.[k]?.text?`\n**Claude 的解釋:**\n\n${stripSvg(S.expl[k].text)}\n`:'')+(S.chat?.[k]||[]).filter(m=>m.a).map(m=>`\n**問 Claude:** ${m.q}\n\n${m.a}\n`).join(''):'').join('\n');
+const avgOf=o=>{const v=(o.res||[]).map(chunkScore).filter(x=>x!=null);return v.length?Math.round(v.reduce((a,b)=>a+b,0)/v.length):0};
+const focusOf=o=>Math.max(0,100-8*(o.wipes||0)-4*(o.lapses||0)-6*(o.away||0)-IDLE_COST*(o.idle||0));
+const sidTime=sid=>{const t=parseInt(String(sid||'').slice(0,-2),36);return t>1e12?t:Date.now()};   // newId() starts with the time the reading began
+// the full Markdown record of one reading: what is kept in the browser, synced to the cloud and downloaded
+function recMd(o){
+  const vd=o.verdict?.v||o.verdict?.why?`## 篩選卡\n判斷:${(VERDICT.find(x=>x[0]===o.verdict.v)||[,'(未選)'])[1]}\n理由:${o.verdict.why||'(未填)'}\n\n`:'';
+  const rc=o.recall?.score!=null?`## 閉卷回想(${o.recall.score} 分)\n${o.recall.a||'(空白)'}\n\n> ${o.recall.feedback}${o.recall.missed?.length?'\n> 漏掉:'+o.recall.missed.join(';'):''}${o.recall.wrong?.length?'\n> 記錯:'+o.recall.wrong.join(';'):''}\n\n`:'';
+  const pv=o.prior&&o.depth!=='skim'?`接續略讀${o.prior.why?'・精讀理由:'+o.prior.why:''}\n\n`:'';
+  const bgmd=o.bg?.text?`## 背景卡\n${o.bg.text}\n\n`:'';
+  const pts=r=>{const ty=pointTally(r);return (r.points||[]).map((p,n)=>'- '+(ty?(ty.got.has(n+1)?'✓ ':ty.need.includes(n+1)?'還差:':'(沒問到)'):'')+p).join('\n')};
+  const round=x=>`**Q:** ${x.q}\n\n${x.a||'(空白)'}\n\n> ${x.good?'答得好:'+x.good+'\n> ':''}${x.feedback}${x.gap?'\n> 缺口:'+String(x.gap).replace(/\s*\n\s*/g,' '):''}${x.back?'\n> 補回來:'+x.back.what+'(「'+x.back.quote+'」)':''}${x.appeal?`\n> 申訴:${x.appeal.reason}\n> 回覆:${x.appeal.reply}`:''}${x.ref?`\n\n**參考回答:**\n\n${x.ref}`:''}`;
+  return `# ${o.title||'閱讀筆記'}\n深度:${DEPTH[o.depth].name}・${new Date(sidTime(o.sid)).toLocaleDateString('sv')}・理解 ${avgOf(o)}・專注 ${focusOf(o)}${o.recall?.score!=null?'・閉卷回想 '+o.recall.score:''}\n\n`+pv+vd+rc+bgmd+
+    o.res.map((r,k)=>r?.rounds?.length?`## 第 ${k+1} 段${o.chunks[k]?.sec?'・'+String(o.chunks[k].sec).replace(/\$/g,''):stageTag(o.chunks[k])}(${chunkScore(r)} 分)\n`+r.rounds.map(round).join('\n\n')+`\n\n要點:\n${pts(r)}\n`+(o.expl?.[k]?.text?`\n**Claude 的解釋:**\n\n${stripSvg(o.expl[k].text)}\n`:'')+(o.chat?.[k]||[]).filter(m=>m.a).map(m=>`\n**問 Claude:** ${m.q}\n\n${m.a}\n`).join(''):'').join('\n');
 }
+const notesFull=()=>recMd(S);
 function notesBrief({avg,focus}){
   const one=(t,n)=>{t=String(t||'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,n)+'…':t};
   const vd=S.verdict?.v||S.verdict?.why?`篩選卡:${(VERDICT.find(x=>x[0]===S.verdict.v)||[,'(未選)'])[1]}${S.verdict.why?'・'+one(S.verdict.why,80):''}\n\n`:'';
@@ -106,7 +114,7 @@ function goDone(){
   chatCtl?.abort();stopExpl();
   gradeCtl?.abort();T=null;W=null;
   if(!S.sid)S.sid=newId();
-  S.phase='done';save();if(!viewing)logReading(S);pips();
+  S.phase='done';save();if(!viewing){logReading(S);saveRec(S)}pips();
   const sc=S.res.map(chunkScore).filter(v=>v!=null);
   const skips=S.res.filter(r=>r?.skip).length;
   const avg=sc.length?Math.round(sc.reduce((a,b)=>a+b,0)/sc.length):0;
@@ -133,7 +141,7 @@ function goDone(){
    ${best?`<section class="best"><h2>答得最好的一段</h2><p><b>第 ${best.k+1} 段(${best.v} 分)</b>:${esc(best.g)}</p></section>`:''}
    <section class="review"><h2>最該回頭看的地方</h2>${gaps.length?`<ul class="pts">${gaps.map(o=>`<li><b>第 ${o.k+1} 段(${o.v} 分)</b>:${esc(o.g)}</li>`).join('')}</ul>${ui.button('存成檔案',{id:'rvsave'})}<div id="rvo"></div>`:'<p>沒有明顯的缺口。</p>'}</section>
    ${open>=0?ui.actions(`${ui.button(`從第 ${open+1} 段繼續`,{id:'goon',kind:'go'})}<span class="small">還有 ${n-done} 段沒讀</span>`):''}
-   ${ui.actions(`${ui.button('複製筆記',{id:'cp'})}${ui.button('複製完整筆記',{id:'cpf',kind:'ghost'})}${ui.button('同一份再讀一次',{id:'again'})}${ui.button('讀新的一份',{id:'new',kind:open<0?'go':''})}`)}
+   ${ui.actions(`${ui.button('複製筆記',{id:'cp'})}${ui.button('複製完整筆記',{id:'cpf',kind:'ghost'})}${ui.button('下載紀錄',{id:'dlrec',kind:'ghost'})}${ui.button('同一份再讀一次',{id:'again'})}${ui.button('讀新的一份',{id:'new',kind:open<0?'go':''})}`)}
    <div id="cpo"></div>
    ${S.md&&mdTail(S.text)?'<details class="raw" id="tl0"><summary>講義的重點整理和自我檢查(不出題,自己對)</summary><div class="text md" id="tlm"></div></details>':''}
   </div>`;
@@ -159,7 +167,8 @@ function goDone(){
     catch{$('#cpo').innerHTML='<textarea id="copyout" readonly></textarea>';$('#copyout').value=md;$('#copyout').select();toast('請從下方框框手動複製')}
   };
   $('#cp').onclick=()=>copyMd(notesBrief({avg,focus}),'已複製精簡筆記');
-  $('#cpf').onclick=()=>copyMd(notesFull({avg,focus}),'已複製完整筆記');
+  $('#dlrec').onclick=()=>downloadRec({title:S.title,md:recMd(S),id:S.sid});
+  $('#cpf').onclick=()=>copyMd(notesFull(),'已複製完整筆記');
   if($('#goon'))restart($('#goon'),goOn);
   restart($('#again'),start);
   $('#new').onclick=()=>{S=blank();PDF=null;renderSetup()};   // the summary stays on the start screen

@@ -29,7 +29,7 @@ let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on
 function renderSetup(){
   S.phase='setup';viewing=false;pips();
   const saved=loadSaved(),last=loadLast();
-  if(last&&!last.sid){last.sid=newId();logReading(last);try{localStorage.setItem(LAST,JSON.stringify(last))}catch{}}   // summary from before records existed
+  if(last&&!last.sid){last.sid=newId();logReading(last);saveRec(last);try{localStorage.setItem(LAST,JSON.stringify(last))}catch{}}   // summary from before records existed
   $('#main').innerHTML=`<div class="wrap narrow">
   <h1>讀一段,講一段</h1>
   <p class="lede">每段先讀一段時間(下面可以設定),再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打了第一個字才開始計時;之後打字不能停,停太久文字就清空(秒數下面可以設定)。只能往前,不能跳段。</p>
@@ -52,9 +52,9 @@ function renderSetup(){
   <label class="row chk"><input id="gd0" type="checkbox" ${S.guard?'checked':''}> 看回饋時防掛機:太久沒動靜會提醒,再不動就扣專注度</label>
   <div class="row actions"><button id="start" class="go">開始閱讀</button><button id="keep">存到待讀</button><span id="est"></span></div>
   <p class="status" id="st"></p>
-  ${logHTML()}
+  ${logHTML()||'<span id="log"></span>'}
   </div>`;
-  bindLog();showQueue();showLecs();idbClean();
+  bindLog();showQueue();showLecs();idbClean();refreshLog();
   const on=(id,ev,fn)=>{const el=$(id);if(el)el.addEventListener(ev,fn)};
   on('#src','input',e=>{S.text=e.target.value;S.prior=null;if(!S.text.trim()){S.title='';S.md=false;S.unit='';if(QL.find(x=>x.id===qid)?.kind!=='url')qid=null}updEst()});
   on('#src','paste',e=>takeClip(e,e.clipboardData));
@@ -202,7 +202,7 @@ async function idbPut(v){try{const db=await idb();await new Promise((ok,no)=>{co
 let pdfOpening=null;   // key of a PDF being read in; nothing else points at it yet
 function prunePdfs(st,key){
   const keep=new Set([key,pdfOpening,...[loadSaved(),loadLast(),S].filter(o=>o?.file?.kind==='pdf').map(o=>o.file.key||'pdf')]);
-  const ks=st.getAllKeys();ks.onsuccess=()=>ks.result.forEach(k=>{if(!keep.has(k))st.delete(k)});
+  const ks=st.getAllKeys();ks.onsuccess=()=>ks.result.forEach(k=>{if(!keep.has(k)&&!String(k).startsWith('rec:'))st.delete(k)})   // full records share the store;
 }
 // a discarded reading takes its PDF with it; runs each time the start screen is drawn
 async function idbClean(){try{await pdfSaved;const db=await idb();await new Promise((ok,no)=>{const t=db.transaction('f','readwrite');prunePdfs(t.objectStore('f'));t.oncomplete=ok;t.onerror=()=>no(t.error)});db.close()}catch(e){console.warn(e)}}

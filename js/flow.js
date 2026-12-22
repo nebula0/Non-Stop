@@ -193,7 +193,7 @@ async function goGrade(q,a,voice,raw){
   }finally{clearInterval(iv);gradeCtl=null}
 }
 function goFb(){
-  S.phase='fb';save();pips();
+  S.phase='fb';save();saveRec(S);pips();
   const i=S.idx,r=S.res[i],d=D(),x=r.rounds[r.rounds.length-1],up=r.rounds.length>1?x.score-r.rounds[r.rounds.length-2].score:0;
   const fu=d.fu-(r.rounds.length-1)>0&&x.follow_up?x.follow_up:'';
   const last=i===S.chunks.length-1;
