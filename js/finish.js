@@ -134,7 +134,9 @@ function goDone(){
    ${open>=0?ui.actions(`${ui.button(`從第 ${open+1} 段繼續`,{id:'goon',kind:'go'})}<span class="small">還有 ${n-done} 段沒讀</span>`):''}
    ${ui.actions(`${ui.button('複製筆記',{id:'cp'})}${ui.button('複製完整筆記',{id:'cpf',kind:'ghost'})}${ui.button('同一份再讀一次',{id:'again'})}${ui.button('讀新的一份',{id:'new',kind:open<0?'go':''})}`)}
    <div id="cpo"></div>
+   ${S.md&&mdTail(S.text)?'<details class="raw" id="tl0"><summary>講義的重點整理和自我檢查(不出題,自己對)</summary><div class="text md" id="tlm"></div></details>':''}
   </div>`;
+  if($('#tlm'))$('#tlm').innerHTML=mdHTML(mdTail(S.text));
   document.querySelectorAll('.look-btn').forEach(b=>b.onclick=()=>{const el=$('#lk'+b.dataset.k),open=el.hidden;el.hidden=!open;b.setAttribute('aria-expanded',open);b.textContent=open?'收起':'回去看'});
   if($('#rvsave'))$('#rvsave').onclick=async()=>{
     const md=reviewMd(gaps),name=((S.title||'').replace(/[\\/:*?"<>|\x00-\x1f]/g,'').trim().slice(0,80)||'閱讀筆記')+'-回頭看.md';

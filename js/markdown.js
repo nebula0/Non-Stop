@@ -102,7 +102,7 @@ function mdParts(b,target){
 }
 const MDREFS=/^(references|bibliography|參考文獻|参考文献|引用文獻)$/i;
 function mdChunks(text,target){
-  let B=mdBlocks(mdPrep(text));
+  let B=mdFigs(mdBlocks(mdPrep(text)));
   // the reference list goes; what comes after it (appendices) stays
   const bold=b=>b.k==='p'&&/^\*\*[^*\n]+\*\*$/.test(b.t.trim()),name=b=>(b.k==='h'?b.body:bold(b)?b.t:'').replace(/[*_:]/g,'').replace(/^\s*([\d.]+|[ivx]+\.)\s*/i,'').trim();
   for(let i=B.length-1;i>0;i--){
@@ -111,6 +111,7 @@ function mdChunks(text,target){
     const years=(B.slice(i+1,e).map(b=>b.t).join('\n').match(/\b(19|20)\d{2}\b/g)||[]).length;
     if(i>B.length*.4||years>=3)B.splice(i,e-i);
   }
+  B=mdSplitTail(B).body;
   if(S.depth==='skim'){const sk=mdSkim(B,target);if(sk)return sk}
   const list=[];
   for(const b of B){
@@ -120,6 +121,8 @@ function mdChunks(text,target){
   const out=makeChunks(list,target,mdUnits);
   // a heading belongs to what follows it
   for(let i=0;i<out.length-1;i++){let m;while(m=out[i].t.match(/\n\n(#{1,6} [^\n]*)$/)){out[i].t=out[i].t.slice(0,m.index);out[i+1].t=m[1]+'\n\n'+out[i+1].t}}
+  mdFigRefs(out);
+  if(S.unit){let h='';for(const c of out){const m=c.t.match(/^##\s+(.+)$/m);if(m)h=m[1];c.sec=h}}   // lectures: the chunk shows which chapter it is in
   return out.map(c=>({...c,md:true}));
 }
 // papers in Markdown or HTML: same skeleton as for PDFs. Sections are the headings at the level of the introduction
@@ -128,28 +131,85 @@ function mdSkim(B,target){
   // start at the abstract when it is marked, so title and authors stay out; the title is not a section
   const at=B.indexOf(intro),ab=B.findIndex((b,i)=>i<at&&/^(abstract|摘要)/i.test(mdPlain(b.body||b.t)));if(ab>0)B=B.slice(ab);
   let seen=false;
-  const X=B.map(b=>({...b,h:b.k==='h',name:b.k==='h'?mdPlain(b.body):'',top:b.k==='h'&&(seen=seen||b===intro,b.n===intro.n||(seen&&b.n<intro.n)),table:b.k==='table',aux:['table','code','math'].includes(b.k)||/^!\[[^\]]*\]\([^)]*\)$/.test(b.t.trim())}));
+  const X=B.map(b=>({...b,h:b.k==='h',name:b.k==='h'?mdPlain(b.body):'',top:b.k==='h'&&(seen=seen||b===intro,b.n===intro.n||(seen&&b.n<intro.n)),table:b.k==='table',aux:['table','code','math','fig'].includes(b.k)||/^!\[[^\]]*\]\([^)]*\)$/.test(b.t.trim())}));
   const pick=skimPick(X,target,mdUnits),out=pick&&skimStages(X,pick,target,mdUnits,b=>mdParts(b,target));
   return out&&out.map(c=>({...c,md:true}));
 }
 // what Claude reads: the words of a link without its address
 const LINKS=/(`+)(?!`)[\s\S]*?[^`]\1(?!`)|(?<!!)\[((?:\\.|[^\[\]\\])+)\]\(\s*<?(?:https?:|mailto:|[/#.])(?:[^\s()<>]|\([^\s()]*\))*>?(?:\s+["'][^)]*)?\)/gi;
 const noLinks=s=>String(s||'').replace(LINKS,(m,code,t)=>code?m:t);
-const forAI=c=>c.md?noLinks(c.t):c.t;
+const forAI=c=>c.md?noLinks(c.t).replace(/(!\[[^\]]*\])\([^)]*\)/g,'$1()'):c.t;   // the figures are not sent: only their descriptions
 function mdTitle(s){const b=mdBlocks(mdPrep(s)),h=b.find(x=>x.k==='h'&&x.n===1)||b.find(x=>x.k==='h')||b[0];return h?mdPlain(h.body||h.t).slice(0,120):''}
 const mdPlain=s=>{const d=new DOMParser().parseFromString(mdInline(s.replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1')),'text/html');return d.body.textContent.replace(/\s+/g,' ').trim()};
 
+/* ---------- bundled lectures: figures live under lectures/, a figure stays with its caption ---------- */
+// "![](unitC/c1.png)" and "![](lectures/unitC/c1.png)" both mean lectures/unitC/c1.png; any other address is not shown
+const lecSrc=u=>{const m=String(u||'').match(/^(?:lectures\/)?([\w-]+\/[\w.-]+\.(?:png|jpe?g|webp|gif))$/i);return m&&!m[1].includes('..')?'lectures/'+m[1]:''};
+const FIGP=/^!\[[^\]]*\]\([^)\s]*\)$/, CAP=/^\s*[*_]*(圖|表|Fig\.?|Table)\s*\d+/i;
+// sections that are not quizzed; the first three are shown on the summary page
+const MDTAIL=/^(重點整理|自我檢查|答案|相關筆記|參考資料|改版紀錄)/, MDSHOWN=/^(重點整理|自我檢查|答案)/;
+const mdName=b=>mdPlain(b.body||'').replace(/^[\d.]+\s*/,'');
+// a figure paragraph and the caption after it become one block
+function mdFigs(B){
+  const out=[];
+  for(let i=0;i<B.length;i++){
+    const b=B[i],n=B[i+1];
+    if(b.k==='p'&&FIGP.test(b.t.trim())&&n?.k==='p'&&CAP.test(n.t)){out.push({k:'fig',t:b.t.trim()+'\n\n'+n.t});i++}
+    else out.push(b);
+  }
+  return out;
+}
+// {body: blocks that are read, tail: blocks of the sections shown on the summary page}
+function mdSplitTail(B){
+  const body=[],tail=[];
+  for(let i=0;i<B.length;i++){
+    const b=B[i];
+    if(b.k==='h'&&MDTAIL.test(mdName(b))){
+      let e=i+1;while(e<B.length&&!(B[e].k==='h'&&B[e].n<=b.n))e++;
+      if(MDSHOWN.test(mdName(b)))tail.push(...B.slice(i,e));
+      i=e-1;continue;
+    }
+    body.push(b);
+  }
+  return {body,tail};
+}
+const mdTail=text=>mdSplitTail(mdBlocks(mdPrep(text))).tail.map(b=>b.t).join('\n\n').trim();
+// a chunk that talks about a figure shown in another chunk gets that figure too
+function mdFigRefs(out){
+  const figs=[];
+  for(const c of out)for(const m of c.t.matchAll(/!\[[^\]]*\]\(([^)\s]*)\)\s*\n+\s*[*_]*(?:圖|Fig\.?)\s*(\d+[a-z]?)/gi)){const u=lecSrc(m[1]);if(u)figs.push({src:u,n:m[2]})}
+  if(!figs.length)return;
+  for(const c of out){
+    const own=[...c.t.matchAll(/!\[[^\]]*\]\(([^)\s]*)\)/g)].map(m=>lecSrc(m[1])),refs=[];
+    for(const m of c.t.matchAll(/圖\s*(\d+[a-z]?)/g)){
+      const f=figs.find(f=>f.n===m[1])||figs.find(f=>f.n===m[1].replace(/[a-z]$/,''));
+      if(f&&!own.includes(f.src)&&!refs.some(x=>x.src===f.src))refs.push(f);
+    }
+    if(refs.length)c.refs=refs.slice(0,2);
+  }
+}
+const mdRefs=c=>c.refs?.length?`<div class="refs">${c.refs.map(r=>`<p class="small">前後段的圖 ${esc(r.n)}(本段有提到)</p>${mdInline(`![圖 ${r.n}](${r.src})`)}`).join('')}</div>`:'';
+const mdChunkHTML=c=>mdHTML(c.t)+mdRefs(c);
+const mdZoom=im=>{const b=new Image();b.src=im.src;b.alt=im.alt;openOv().append(b)};
+document.addEventListener('click',e=>{const im=e.target.closest?.('img.mdfig');if(im)mdZoom(im)});
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches?.('img.mdfig')){e.preventDefault();e.stopPropagation();mdZoom(e.target)}},true);
+document.addEventListener('error',e=>{if(e.target.matches?.('img.mdfig')){const t=document.createElement('span');t.className='mdimg';t.textContent='(這張圖不在檔案裡)';e.target.replaceWith(t)}},true);   // image events do not bubble: listen while capturing
+
 /* ---------- blocks → page ---------- */
-const TOK=/(`+)([\s\S]*?[^`])\1(?!`)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$])\$(?![\s$])((?:\\.|[^$\\])*?[^\s\\$]|[^\s\\$])\$(?!\d)|\\([!-\/:-@[-`{-~])|!\[([^\]]*)\]\([^)]*\)|\[((?:\\.|[^\[\]\\])+)\]\(\s*<?((?:[^\s()<>]|\([^\s()]*\))*)>?(?:\s+["'][^)]*)?\)|<(https?:\/\/[^\s>]+)>|<br\s*\/?>/gi;
+const TOK=/(`+)([\s\S]*?[^`])\1(?!`)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$])\$(?![\s$])((?:\\.|[^$\\])*?[^\s\\$]|[^\s\\$])\$(?!\d)|\\([!-\/:-@[-`{-~])|!\[([^\]]*)\]\(([^)\s]*)[^)]*\)|\[((?:\\.|[^\[\]\\])+)\]\(\s*<?((?:[^\s()<>]|\([^\s()]*\))*)>?(?:\s+["'][^)]*)?\)|<(https?:\/\/[^\s>]+)>|<br\s*\/?>/gi;
 const texHTML=(t,block)=>`<span class="tex${block?' block':''}">${esc(block?`\\[${t}\\]`:`\\(${t}\\)`)}</span>`;
 function mdInline(s,deep=0){
   const kept=[],keep=h=>`\uE000${kept.push(h)-1}\uE001`;
-  s=String(s??'').replace(/[\uE000\uE001]/g,'').replace(TOK,(m,_t,code,d1,d2,i1,i2,ch,alt,lt,url,auto)=>{
+  s=String(s??'').replace(/[\uE000\uE001]/g,'').replace(TOK,(m,_t,code,d1,d2,i1,i2,ch,alt,src,lt,url,auto)=>{
     if(code!=null)return keep(`<code>${esc(code.replace(/\n/g,' ').replace(/^ (.*\S.*) $/,'$1'))}</code>`);
     if(d1!=null||d2!=null)return keep(texHTML(d1??d2,true));
     if(i1!=null||i2!=null)return keep(texHTML(i1??i2,false));
     if(ch!=null)return keep(esc(ch));
-    if(alt!=null)return alt.trim()?keep(`<span class="mdimg">圖:${esc(alt)}</span>`):'';
+    if(alt!=null){
+      const u=lecSrc(src);
+      if(u)return keep(`<img class="mdfig" src="${esc(u)}" alt="${esc(alt.trim()||'圖')}" tabindex="0" role="button" aria-label="放大這張圖">`);
+      return alt.trim()||src?keep(`<span class="mdimg">${alt.trim()?'圖:'+esc(alt)+' ':''}${src?'(這張圖不在檔案裡)':''}</span>`):'';
+    }
     if(lt!=null){const h=deep<3?mdInline(lt,deep+1):esc(lt);return keep(/^(https?:|mailto:)/i.test(url)?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${h}</a>`:h)}
     if(auto)return keep(`<a href="${esc(auto)}" target="_blank" rel="noopener noreferrer">${esc(auto)}</a>`);
     return keep('<br>');
@@ -192,7 +252,7 @@ function mdHTML(src,deep=0){
   }).join('');
 }
 // the text of a chunk, as the reading and review screens show it
-const chunkHTML=(c,none='')=>c.md?`<div class="text md">${mdHTML(c.t)}</div>`:`<p class="text">${esc(c.t||none)}</p>`;
+const chunkHTML=(c,none='')=>c.md?`<div class="text md">${mdChunkHTML(c)}</div>`:`<p class="text">${esc(c.t||none)}</p>`;
 const mdMath=el=>el.querySelectorAll('.tex').forEach(math);
 
 /* ---------- HTML → Markdown ---------- */

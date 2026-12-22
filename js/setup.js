@@ -35,6 +35,7 @@ function renderSetup(){
   <p class="lede">每段先讀一段時間(下面可以設定),再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打了第一個字才開始計時;之後打字不能停,停太久文字就清空(秒數下面可以設定)。只能往前,不能跳段。</p>
   ${saved?`<div class="file"><b>上次讀到:${esc(saved.title||'未命名')}・第 ${saved.idx+1}/${saved.chunks.length} 段</b>${saved.file?.kind==='pdf'?`<button id="resume" class="go">繼續</button><button id="repdf">重新選 PDF 繼續</button><input id="fi2" type="file" accept=".pdf,application/pdf" hidden>`:'<button id="resume" class="go">繼續</button>'}<button id="drop" class="ghost">捨棄</button></div>`:''}
   <div id="queue"></div>
+  <section class="lec" id="lecs" hidden></section>
   ${last?`<div class="file"><b>上次的總結:${esc(last.title||'未命名')}</b>${nextOpen(last)>=0?`<button id="olon">從第 ${nextOpen(last)+1} 段繼續</button>`:''}<button id="olast">打開總結</button><button id="dlast" class="ghost">刪除</button></div>`:''}
   ${S.file?`<div class="file"><b>${esc(S.file.name)}</b><span class="small">${esc(S.file.info)}</span><button id="rmfile" class="ghost">移除</button></div>`
    :`<textarea id="src" spellcheck="false" placeholder="貼上文章、網頁內容、Markdown 或 HTML,也可以把檔案拖進來。">${esc(S.text)}</textarea><p class="small hint" id="uh" aria-live="polite" hidden></p>`}
@@ -53,9 +54,9 @@ function renderSetup(){
   <p class="status" id="st"></p>
   ${logHTML()}
   </div>`;
-  bindLog();showQueue();idbClean();
+  bindLog();showQueue();showLecs();idbClean();
   const on=(id,ev,fn)=>{const el=$(id);if(el)el.addEventListener(ev,fn)};
-  on('#src','input',e=>{S.text=e.target.value;S.prior=null;if(!S.text.trim()){S.title='';S.md=false;if(QL.find(x=>x.id===qid)?.kind!=='url')qid=null}updEst()});
+  on('#src','input',e=>{S.text=e.target.value;S.prior=null;if(!S.text.trim()){S.title='';S.md=false;S.unit='';if(QL.find(x=>x.id===qid)?.kind!=='url')qid=null}updEst()});
   on('#src','paste',e=>takeClip(e,e.clipboardData));
   document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{S.depth=b.dataset.k;document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-checked',x===b));$('#dds').textContent=D().ds;savePrefs();updEst();qTimes()});
   const showRead=typing=>{
@@ -85,7 +86,7 @@ function renderSetup(){
   on('#pick','click',()=>$('#fi').click());
   on('#fi','change',e=>takeFiles(e.target.files));
   on('#keep','click',qKeep);
-  on('#demo','click',()=>{qid=null;S.prior=null;S.md=false;S.text=SAMPLE;S.title='範例:檢索練習與長期記憶';$('#src').value=SAMPLE;updEst()});
+  on('#demo','click',()=>{qid=null;S.prior=null;S.md=false;S.unit='';S.text=SAMPLE;S.title='範例:檢索練習與長期記憶';$('#src').value=SAMPLE;updEst()});
   const m=$('#main');
   m.ondragover=e=>{e.preventDefault();$('#src')?.classList.add('over')};
   m.ondragleave=()=>$('#src')?.classList.remove('over');
@@ -129,6 +130,23 @@ function updStatus(){
   b.disabled=!n;
 }
 
+/* ---------- bundled lectures: lectures/index.json lists them; the section stays hidden when it cannot be read ---------- */
+let LECS=[];
+fetch('lectures/index.json').then(r=>r.ok?r.json():[]).then(a=>{LECS=Array.isArray(a)?a.filter(l=>l?.title&&/^lectures\/[\w-]+\.md$/.test(l.file||'')):[];showLecs()}).catch(()=>{});
+function showLecs(){
+  const box=$('#lecs');if(!box)return;
+  box.hidden=!LECS.length;if(!LECS.length)return;
+  box.innerHTML='<h2 class="sec">我的講義</h2><div class="row">'+LECS.map((l,k)=>ui.button(esc(l.title),{attrs:`data-l="${k}"`})).join('')+'</div>';
+  box.querySelectorAll('[data-l]').forEach(b=>b.onclick=async()=>{
+    const l=LECS[+b.dataset.l];b.disabled=true;
+    try{const r=await fetch(l.file);if(!r.ok)throw new Error(r.status);setLecture(await r.text(),l.title,l.unit);renderSetup();$('#start')?.scrollIntoView({block:'center'})}
+    catch(e){console.error(e);b.disabled=false;toast('講義打不開,重新整理再試一次。')}
+  });
+}
+function setLecture(text,title,unit){
+  qid=null;Object.assign(S,{prior:null,text,md:true,unit:unit||'',title,file:null,blocks:null,layout:null,perPage:false});PDF=null;
+}
+
 /* ---------- file loading ---------- */
 const scriptP={};
 const loadScript=src=>scriptP[src]||(scriptP[src]=new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>{delete scriptP[src];no(new Error('無法載入解析器'))};document.head.append(s)}));
@@ -143,7 +161,7 @@ async function textFile(f){
 }
 async function loadFile(f,quiet=false){
   const ext=(f.name.split('.').pop()||'').toLowerCase();
-  S.prior=null;qid=null;
+  S.prior=null;S.unit='';qid=null;
   try{
     if(ext==='pdf')await loadPdf(f);
     else if(ext==='pptx')await loadPptx(f);
@@ -171,7 +189,7 @@ function typeIn(t){
 function takeClip(e,dt){
   const el=$('#src'),r=fromClip(dt.getData('text/html'),dt.getData('text/plain'));
   const all=!el.value.trim()||(el.selectionStart===0&&el.selectionEnd===el.value.length);
-  if(all){S.title='';S.md=false}
+  if(all){S.title='';S.md=false;S.unit=''}
   if(!r?.md)return false;
   e.preventDefault();if(all)S.title=r.title;
   typeIn(r.md);el.scrollTop=0;toast('已轉成 Markdown');return true;

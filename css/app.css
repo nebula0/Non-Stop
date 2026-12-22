@@ -248,6 +248,13 @@ main{flex:1;overflow:auto;position:relative}
 .mdtable th,.mdtable td{text-align:left;vertical-align:top;padding:var(--s-2) var(--s-4) var(--s-2) 0;border-bottom:1px solid var(--line);max-width:36ch}
 .mdtable th{border-bottom-color:var(--mute)}
 .md a,.hint a{color:inherit;text-underline-offset:3px;overflow-wrap:anywhere}
+.lec{margin-bottom:var(--s-4)}
+.lec h2{margin-top:0}
+.lec button{text-align:start}
+.mdfig{display:block;max-width:100%;height:auto;margin:0 0 var(--s-2);background:var(--paper);border-radius:var(--r-1);cursor:zoom-in}
+.refs{margin-top:var(--s-4)}
+.refs>.small{margin-bottom:var(--s-1)}
+.ov>img{display:block;margin:0 auto;max-width:min(100%,1100px);height:auto;background:var(--paper);border-radius:var(--r-1)}
 .mdimg{color:var(--mute);font-family:var(--font-sans);font-size:.85em}
 .tex.block{display:block;overflow-x:auto}
 .hint{margin:var(--s-2) 0 0}
