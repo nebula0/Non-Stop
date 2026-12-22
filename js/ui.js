@@ -33,10 +33,10 @@ const ui={
     <p class="wstate" id="ws" aria-live="polite"></p>
     <div class="meters">
      <span class="num" id="tl"></span><div class="bar time-bar"><i id="tm"></i></div>
-     <span class="mlab">停筆</span><div class="bar"><i class="idle-bar"></i></div>
+     <span class="mlab" id="ml">讀題中</span><div class="bar"><i class="idle-bar"></i></div>
     </div>
     ${ui.actions(`${src?ui.button('收起原文',{id:'srct',attrs:'aria-expanded="true"'}):''}${ui.button('我說完了',{id:'sub',kind:'go',attrs:'disabled'})}<span class="small">${hint}</span>`)}
-    <label class="row chk nowrap"><input id="vo" type="checkbox" ${S.voice?'checked':''}><span>語音模式・停 ${VGRACE} 秒才清空</span></label>
+    <label class="row chk nowrap"><input id="vo" type="checkbox" ${S.voice?'checked':''}><span>語音模式・停 ${graceOf(true)} 秒才清空</span></label>
    </div>`,
 
   // score, three sub-scores and the appeal button on one line; always ink

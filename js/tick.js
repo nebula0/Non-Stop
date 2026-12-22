@@ -42,7 +42,9 @@ function tick(){
     if(rem<=0)endRead();
   }else if(T.kind==='write'&&W){
     const rem=Math.max(0,W.dur-(t-W.t0));
-    const idle=Math.max(0,t-W.last),g=(S.voice?VGRACE:GRACE)*1000;
+    if(!W.go&&t-W.t0>=START_MAX*1000){S.lapses++;toast('快開始打字!');W.go=true;W.last=t}   // never typed: remind once, then count
+    const idle=W.go?Math.max(0,t-W.last):0,g=graceSec()*1000;
+    const ml=$('#ml'),lab=W.go?'停筆':'讀題中';if(ml&&ml.textContent!==lab)ml.textContent=lab;
     // heat: 0 while typing, 1 just before the wipe; the first 15% stays cool
     const raw=clamp(idle/g,0,1);
     W.el?.style.setProperty('--heat',raw.toFixed(3));
@@ -50,9 +52,9 @@ function tick(){
     const s=Math.ceil(rem/1000);
     $('#tl').textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
     setP($('#tm'),rem/W.dur);setP($('#tb'),rem/W.dur);
-    writeState(W.wiped?'wiped':!W.typed?'start':raw<.4?'ok':raw<.75?'slow':'near');
+    writeState(W.wiped?'wiped':!W.go||!W.typed?'start':raw<.4?'ok':raw<.75?'slow':'near');
     $('#sub').disabled=t-W.t0<W.early;
-    if(idle>=g){
+    if(W.go&&idle>=g){
       const ta=$('#ans');
       if(ta.value.trim()){
         ta.classList.remove('flash');void ta.offsetWidth;ta.classList.add('flash');setTimeout(()=>ta.classList.remove('flash'),600);

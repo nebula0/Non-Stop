@@ -32,7 +32,7 @@ function renderSetup(){
   if(last&&!last.sid){last.sid=newId();logReading(last);try{localStorage.setItem(LAST,JSON.stringify(last))}catch{}}   // summary from before records existed
   $('#main').innerHTML=`<div class="wrap narrow">
   <h1>讀一段,講一段</h1>
-  <p class="lede">每段先讀一段時間(下面可以設定),再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打字不能停,停 ${GRACE} 秒文字就清空(語音模式 ${VGRACE} 秒)。只能往前,不能跳段。</p>
+  <p class="lede">每段先讀一段時間(下面可以設定),再看著原文、用自己的話回答 Claude 的問題;看不懂可以隨時問 Claude。打了第一個字才開始計時;之後打字不能停,停太久文字就清空(秒數下面可以設定)。只能往前,不能跳段。</p>
   ${saved?`<div class="file"><b>上次讀到:${esc(saved.title||'未命名')}・第 ${saved.idx+1}/${saved.chunks.length} 段</b>${saved.file?.kind==='pdf'?`<button id="resume" class="go">繼續</button><button id="repdf">重新選 PDF 繼續</button><input id="fi2" type="file" accept=".pdf,application/pdf" hidden>`:'<button id="resume" class="go">繼續</button>'}<button id="drop" class="ghost">捨棄</button></div>`:''}
   <div id="queue"></div>
   ${last?`<div class="file"><b>上次的總結:${esc(last.title||'未命名')}</b>${nextOpen(last)>=0?`<button id="olon">從第 ${nextOpen(last)+1} 段繼續</button>`:''}<button id="olast">打開總結</button><button id="dlast" class="ghost">刪除</button></div>`:''}
@@ -43,6 +43,8 @@ function renderSetup(){
   <p class="small" id="dds">${D().ds}</p>
   <div class="row opt" role="group" aria-label="每段閱讀時間"><b>每段先讀多久</b>${RPRE.map(([v,n])=>`<button data-r="${v}">${n}</button>`).join('')}<label class="row">自訂 <input id="rs" type="number" inputmode="numeric" min="${RMIN}" max="${RMAX}" step="5"> 秒</label></div>
   <p class="small" id="rds"></p>
+  <div class="row opt" role="group" aria-label="停筆幾秒就清空"><b>停筆幾秒就清空</b>${GPRE.map(v=>`<button data-g="${v}">${v} 秒</button>`).join('')}<label class="row">自訂 <input id="gs" type="number" inputmode="numeric" min="${GMIN}" max="${GMAX}" step="1"> 秒</label></div>
+  <p class="small" id="gds"></p>
   <label class="row chk"><input id="exo" type="checkbox" ${S.explain?'checked':''}> 每段附上 Claude 的解釋(Opus,中文簡明寫法)</label>
   <label class="row chk"><input id="vo0" type="checkbox" ${S.voice?'checked':''}> 語音模式:用系統聽寫回答,自動轉繁體並校正術語</label>
   <label class="row chk"><input id="bk0" type="checkbox" ${S.brk?'checked':''}> 每專心 20 分鐘,休息 60 秒(不離開頁面)</label>
@@ -66,6 +68,16 @@ function renderSetup(){
   on('#rs','input',e=>{const v=Math.round(+e.target.value);if(e.target.value===''||v>=RMIN&&v<=RMAX)setRead(e.target.value===''?0:v,true);else $('#rds').textContent=`請填 ${RMIN} 到 ${RMAX} 秒`});
   on('#rs','change',e=>setRead(e.target.value===''?0:clamp(Math.round(+e.target.value),RMIN,RMAX)));
   showRead();
+  const showGrace=typing=>{
+    document.querySelectorAll('.opt button[data-g]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.g===graceOf(false)));
+    if(!typing)$('#gs').value=GPRE.includes(S.grace||GRACE)?'':S.grace;
+    $('#gds').textContent=`題目出現後,打了第一個字才開始算停筆;停 ${graceOf(false)} 秒文字清空(語音模式至少 ${VGRACE} 秒)。${START_MAX} 秒都沒開始打,會提醒一次。`;
+  };
+  const setGrace=(v,typing)=>{S.grace=v;savePrefs();showGrace(typing)};
+  document.querySelectorAll('.opt button[data-g]').forEach(b=>b.onclick=()=>setGrace(+b.dataset.g));
+  on('#gs','input',e=>{const v=Math.round(+e.target.value);if(e.target.value==='')return;if(okGrace(v))setGrace(v,true);else $('#gds').textContent=`請填 ${GMIN} 到 ${GMAX} 秒`});
+  on('#gs','change',e=>{if(e.target.value==='')return showGrace();setGrace(clamp(Math.round(+e.target.value),GMIN,GMAX))});
+  showGrace();
   on('#exo','change',e=>{S.explain=e.target.checked;savePrefs()});
   on('#bk0','change',e=>{S.brk=e.target.checked;savePrefs()});
   on('#gd0','change',e=>{S.guard=e.target.checked;savePrefs()});
@@ -80,10 +92,10 @@ function renderSetup(){
   m.ondrop=e=>{e.preventDefault();$('#src')?.classList.remove('over');const fs=e.dataTransfer.files;if(S.phase!=='setup')return;if(fs.length)takeFiles(fs);else if($('#src')){$('#src').focus();if(!takeClip(e,e.dataTransfer))typeIn(e.dataTransfer.getData('text/plain'))}};
   on('#rmfile','click',()=>{qid=null;S.prior=null;S.file=null;S.blocks=null;S.layout=null;PDF=null;renderSetup()});
   restart($('#start'),start);
-  on('#resume','click',()=>{Object.assign(S,saved,{read:S.read});PDF=null;resume()});
+  on('#resume','click',()=>{Object.assign(S,saved,{read:S.read,grace:S.grace});PDF=null;resume()});
   on('#repdf','click',()=>$('#fi2').click());
   on('#fi2','change',async e=>{const f=e.target.files[0];if(!f)return;
-    try{const doc=await openPdf(f);if(f.name!==saved.file.name)toast('檔名和上次不同,頁面圖可能對不上。');Object.assign(S,saved,{read:S.read});S.file.key=pdfKey(f);PDF=doc;resume()}
+    try{const doc=await openPdf(f);if(f.name!==saved.file.name)toast('檔名和上次不同,頁面圖可能對不上。');Object.assign(S,saved,{read:S.read,grace:S.grace});S.file.key=pdfKey(f);PDF=doc;resume()}
     catch(err){console.error(err);toast('讀取檔案失敗:'+(err.message||err));busy('');idbClean()}
     finally{pdfOpening=null}});
   if(saved)confirmTap($('#drop'),'再按一次捨棄',()=>{try{localStorage.removeItem(KEY)}catch{};renderSetup()});

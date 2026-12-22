@@ -133,10 +133,11 @@ function goWrite(){
 // runs a writeBox: idle heat, wipes, timers. el is the .write screen that heats up.
 function bindWriteBox(el,{q,dur,cb=null,early=dur/2}){
   const ta=$('#ans');
-  W={t0:now(),dur,last:now()+3000,q,cb,early,el,typed:false,wiped:false,st:''};
-  const bump=()=>{if(W)W.last=now()};
+  W={t0:now(),dur,last:now(),go:false,q,cb,early,el,typed:false,wiped:false,st:''};   // go: the learner has typed; stopping counts only after that
+  const type=()=>{if(W){W.go=true;W.last=now()}};
+  const bump=()=>{if(W?.go)W.last=now()};
   ta.addEventListener('input',()=>{if(W){W.typed=W.typed||!!ta.value.trim();W.wiped=false}});
-  ['input','keydown','compositionstart','compositionupdate','compositionend'].forEach(ev=>ta.addEventListener(ev,bump));
+  ['input','keydown','compositionstart','compositionupdate','compositionend'].forEach(ev=>ta.addEventListener(ev,type));
   ta.addEventListener('paste',e=>{e.preventDefault();toast('不能貼上,請用自己的話打。')});
   const ph=()=>{ta.placeholder=S.voice?'語音模式:用系統聽寫說出來。Mac 連按兩下 fn,Windows 按 Win+H,手機按鍵盤上的麥克風。語言設成中文(台灣)。':'直接開始打,不要停。可以看原文,但要用自己的話。'};ph();
   let ccT;const ccSoon=()=>{clearTimeout(ccT);if(S.voice)ccT=setTimeout(()=>ccLive(ta),900)};
