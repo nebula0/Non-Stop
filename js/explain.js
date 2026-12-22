@@ -90,7 +90,7 @@ function splitSvg(t){
   return{text,svg:t.slice(a,b+6),after:t.slice(b+6).replace(/^\s*```/,'').trim()};
 }
 const stripSvg=t=>{const p=splitSvg(t||'');return p.svg||p.pending?p.text+'\n\n(附圖解)'+(p.after?'\n'+p.after:''):t};
-const PUR='https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js';
+const PUR='https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.5.0/purify.min.js';
 const svgCache=new Map();
 const SVGCSS='<style>:host{display:block;color:var(--ink)}svg{display:block;width:100%;height:auto;max-height:60vh;overflow:visible;font-family:var(--font-sans)}:host(.big) svg{max-height:none;max-width:1100px;min-width:600px;margin:0 auto}text:not([fill]),path:not([fill]),polygon:not([fill]),rect:not([fill]),circle:not([fill]),ellipse:not([fill]){fill:currentColor}</style>';
 // a diagram may point only at its own parts, as in url(#arrow). Anything that could load an outside address goes:
@@ -157,7 +157,7 @@ function ensureExpl(i){
 }
 
 /* ---------- formulas (KaTeX, loaded only when a formula shows up) ---------- */
-const KX='https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/';
+const KX='https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.1/';
 let kxP=null;
 function loadKatex(){
   if(!kxP){
