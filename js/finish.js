@@ -19,10 +19,14 @@ ${reason}
 
 請重新獨立判斷一次。先對照原文和頁面圖,確認申訴理由是否成立。不要為了維護原本的批改而辯護,也不要只因為學習者不滿就加分。
 reply 用繁體中文兩三句,直接回應申訴理由:成立就說原本哪裡判錯;不成立就引用原文說明原因。
-改用下面的格式,只回 JSON:{"upheld":true 或 false,"reply":"…","score":0到100的整數,"accuracy":0到10,"coverage":0到10,"own_words":0到10,"good":"…","gap":"…","feedback":"…","follow_up":"…",${GOTFMT}}`;
+改用下面的格式,只回 JSON:{"upheld":true 或 false,"reply":"…","score":0到100的整數,"accuracy":0到10,"coverage":0到10,"own_words":0到10,"good":"…","gap":"…","feedback":"…","follow_up":"…","model_answer":"…",${GOTFMT}}${ownNote('grade')}`;
 }
-function apHTML(x){
-  return `<div class="appeal">${x.appeal?`<div class="ap"><p class="small">你的申訴:<span id="apr"></span></p><p id="apy"></p>${x.appeal.upheld?`<p class="small">申訴成立:原本 ${x.appeal.from} 分,改為 ${x.score} 分</p>`:'<p class="small">申訴不成立,分數不變</p>'}</div>`:''}
+// the answer to an appeal sits under the score; the form comes last, after the feedback it is about
+function apResult(x){
+  return x.appeal?`<div class="ap"><p class="small">你的申訴:<span id="apr"></span></p><p id="apy"></p>${x.appeal.upheld?`<p class="small">申訴成立:原本 ${x.appeal.from} 分,改為 ${x.score} 分</p>`:'<p class="small">申訴不成立,分數不變</p>'}</div>`:'';
+}
+function apHTML(){
+  return `<div class="appeal">${ui.button('這題批改不對',{id:'apb',kind:'ghost'})}
    <form id="apf" hidden><textarea id="apt" rows="3" placeholder="說說哪裡判錯了,例如:我第二句其實有講到成本最小化"></textarea><div class="row actions tight"><button class="ink" id="aps">送出申訴</button><span class="small" id="apm"></span></div></form></div>`;
 }
 function bindAppeal(i,x,left){
@@ -38,7 +42,7 @@ function bindAppeal(i,x,left){
       if(!g||typeof g.upheld!=='boolean')throw{code:'invalid_json'};
       const n=(v,m,old)=>v==null||!Number.isFinite(+v)?old:clamp(Math.round(+v),0,m);
       const from=x.appeal?.from??x.score;
-      if(g.upheld){x.back=null;Object.assign(x,{score:n(g.score,100,x.score),accuracy:n(g.accuracy,10,x.accuracy),coverage:n(g.coverage,10,x.coverage),own_words:n(g.own_words,10,x.own_words),good:String(g.good??x.good??''),feedback:String(g.feedback||x.feedback),gap:String(g.gap??''),follow_up:left>0?String(g.follow_up||''):'',...gotOf(i,g,x.a)})}
+      if(g.upheld)Object.assign(x,{back:null,score:n(g.score,100,x.score),accuracy:n(g.accuracy,10,x.accuracy),coverage:n(g.coverage,10,x.coverage),own_words:n(g.own_words,10,x.own_words),good:String(g.good??x.good??''),feedback:String(g.feedback||x.feedback),gap:String(g.gap??''),model:String(g.model_answer||x.model||''),follow_up:left>0?String(g.follow_up||''):'',...gotOf(i,g,x.a)});
       x.appeal={reason,reply:String(g.reply||''),upheld:g.upheld,from};
       save();if(S.phase==='fb'&&S.idx===i)goFb();
     }catch(err){
@@ -81,21 +85,21 @@ const VERDICT=[['deep','值得精讀'],['later','之後再看'],['no','不相關
 function reviewMd(gaps){
   const d=new Date(),day=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   return `# ${S.title||'閱讀筆記'}:最該回頭看的地方\n${day}\n\n`+gaps.map(o=>{const r=S.res[o.k]||{};
-    return `## 第 ${o.k+1} 段(${o.v} 分)\n${r.q?`**題目:** ${r.q}\n\n`:''}**缺口:** ${o.g}\n${(r.points||[]).length?`\n要點:\n${r.points.map(p=>'- '+p).join('\n')}\n`:''}`}).join('\n');
+    return `## 第 ${o.k+1} 段(${o.v} 分)\n${r.q?`**題目:** ${r.q}\n\n`:''}**缺口:** ${o.g}\n${r.rounds?.[0]?.model?`\n**參考答案:** ${r.rounds[0].model}\n`:''}${(r.points||[]).length?`\n要點:\n${r.points.map(p=>'- '+p).join('\n')}\n`:''}`}).join('\n');
 }
-const avgOf=o=>{const v=(o.res||[]).map(chunkScore).filter(x=>x!=null);return v.length?Math.round(v.reduce((a,b)=>a+b,0)/v.length):0};
-const focusOf=o=>Math.max(0,100-8*(o.wipes||0)-4*(o.lapses||0)-6*(o.away||0)-IDLE_COST*(o.idle||0));
 const sidTime=sid=>{const t=parseInt(String(sid||'').slice(0,-2),36);return t>1e12?t:Date.now()};   // newId() starts with the time the reading began
-// the full Markdown record of one reading: what is kept in the browser, synced to the cloud and downloaded
+// one question with its answer, feedback and reference answer
+const roundMd=x=>`**Q:** ${x.q}\n\n${x.a||'(空白)'}\n\n> ${x.good?'答得好:'+x.good+'\n> ':''}${x.feedback}${x.gap?'\n> 缺口:'+String(x.gap).replace(/\s*\n\s*/g,' '):''}${x.back?'\n> 補回來:'+x.back.what+'(「'+x.back.quote+'」)':''}${x.model||x.ref?'\n\n**參考答案:** '+(x.model||x.ref):''}${x.appeal?`\n> 申訴:${x.appeal.reason}\n> 回覆:${x.appeal.reply}`:''}`;
+// the full Markdown record of one reading: what is kept in the browser, synced to the cloud, copied and saved
 function recMd(o){
   const vd=o.verdict?.v||o.verdict?.why?`## 篩選卡\n判斷:${(VERDICT.find(x=>x[0]===o.verdict.v)||[,'(未選)'])[1]}\n理由:${o.verdict.why||'(未填)'}\n\n`:'';
   const rc=o.recall?.score!=null?`## 閉卷回想(${o.recall.score} 分)\n${o.recall.a||'(空白)'}\n\n> ${o.recall.feedback}${o.recall.missed?.length?'\n> 漏掉:'+o.recall.missed.join(';'):''}${o.recall.wrong?.length?'\n> 記錯:'+o.recall.wrong.join(';'):''}\n\n`:'';
   const pv=o.prior&&o.depth!=='skim'?`接續略讀${o.prior.why?'・精讀理由:'+o.prior.why:''}\n\n`:'';
-  const bgmd=o.bg?.text?`## 背景卡\n${o.bg.text}\n\n`:'';
+  const part=o.scope&&(o.scope.part||o.scope.had?.length)?`讀的章節:${o.scope.names.join('、')}\n`:'';
   const pts=r=>{const ty=pointTally(r);return (r.points||[]).map((p,n)=>'- '+(ty?(ty.got.has(n+1)?'✓ ':ty.need.includes(n+1)?'還差:':'(沒問到)'):'')+p).join('\n')};
-  const round=x=>`**Q:** ${x.q}\n\n${x.a||'(空白)'}\n\n> ${x.good?'答得好:'+x.good+'\n> ':''}${x.feedback}${x.gap?'\n> 缺口:'+String(x.gap).replace(/\s*\n\s*/g,' '):''}${x.back?'\n> 補回來:'+x.back.what+'(「'+x.back.quote+'」)':''}${x.appeal?`\n> 申訴:${x.appeal.reason}\n> 回覆:${x.appeal.reply}`:''}${x.ref?`\n\n**參考回答:**\n\n${x.ref}`:''}`;
-  return `# ${o.title||'閱讀筆記'}\n深度:${DEPTH[o.depth].name}・${new Date(sidTime(o.sid)).toLocaleDateString('sv')}・理解 ${avgOf(o)}・專注 ${focusOf(o)}${o.recall?.score!=null?'・閉卷回想 '+o.recall.score:''}\n\n`+pv+vd+rc+bgmd+
-    o.res.map((r,k)=>r?.rounds?.length?`## 第 ${k+1} 段${o.chunks[k]?.sec?'・'+String(o.chunks[k].sec).replace(/\$/g,''):stageTag(o.chunks[k])}(${chunkScore(r)} 分)\n`+r.rounds.map(round).join('\n\n')+`\n\n要點:\n${pts(r)}\n`+(o.expl?.[k]?.text?`\n**Claude 的解釋:**\n\n${stripSvg(o.expl[k].text)}\n`:'')+(o.chat?.[k]||[]).filter(m=>m.a).map(m=>`\n**問 Claude:** ${m.q}\n\n${m.a}\n`).join(''):'').join('\n');
+  const tag=c=>c?.stage?'・'+STAGES[c.stage]:c?.sec?'・'+String(c.sec).replace(/\$/g,''):'';
+  return `# ${o.title||'閱讀筆記'}\n深度:${DEPTH[o.depth].name}・${new Date(sidTime(o.sid)).toLocaleDateString('sv')}・理解 ${meanScore(o)}・專注 ${focusOf(o)}${o.recall?.score!=null?'・閉卷回想 '+o.recall.score:''}\n${part}\n`+pv+vd+rc+
+    o.res.map((r,k)=>r?.rounds?.length?`## 第 ${k+1} 段${tag(o.chunks[k])}(${chunkScore(r)} 分)\n`+r.rounds.map(roundMd).join('\n\n')+`\n\n要點:\n${pts(r)}\n`+(o.expl?.[k]?.text?`\n**Claude 的解釋:**\n\n${stripSvg(o.expl[k].text)}\n`:'')+(o.chat?.[k]||[]).filter(m=>m.a).map(m=>`\n**問 Claude:** ${m.q}\n\n${m.a}\n`).join(''):'').join('\n');
 }
 const notesFull=()=>recMd(S);
 function notesBrief({avg,focus}){
@@ -108,68 +112,75 @@ function notesBrief({avg,focus}){
   }).filter(Boolean).join('\n');
   return `# ${S.title||'閱讀筆記'}(精簡)\n深度:${D().name}・理解 ${avg}・專注 ${focus}${S.recall?.score!=null?'・閉卷回想 '+S.recall.score:''}\n\n`+vd+blocks;
 }
-// starting over replaces the reading in progress, so ask first when there is one
-function restart(b,fn){loadSaved()?confirmTap(b,'會捨棄讀到一半的那份,再按一次',fn):b.onclick=fn}
+/* focus: what was lost per answer, not in all, so a long reading with follow-ups is not worth less than a short one.
+   Up to FOCUS_N answers every slip costs its full price; after that the same rate of slips gives the same score. */
+const FOCUS_N=5;
+const answersIn=o=>o.res.reduce((s,r)=>s+(r?.rounds?.length||0),0)+(o.recall?.a?1:0);
+const focusLoss=o=>Math.min(100,Math.round((8*o.wipes-4*(o.saves||0)+4*o.lapses+6*o.away+IDLE_COST*(o.idle||0))*Math.min(1,FOCUS_N/Math.max(1,answersIn(o)))));
+const focusOf=o=>100-focusLoss(o);
 function goDone(){
   chatCtl?.abort();stopExpl();
   gradeCtl?.abort();T=null;W=null;
   if(!S.sid)S.sid=newId();
-  S.phase='done';save();if(!viewing){logReading(S);saveRec(S)}pips();
+  S.phase='done';save();if(!viewing)saveRec(S);pips();
   const sc=S.res.map(chunkScore).filter(v=>v!=null);
   const skips=S.res.filter(r=>r?.skip).length;
   const avg=sc.length?Math.round(sc.reduce((a,b)=>a+b,0)/sc.length):0;
-  const focus=Math.max(0,100-8*S.wipes-4*S.lapses-6*S.away-IDLE_COST*(S.idle||0));
+  const focus=focusOf(S);
+  const loss=[['被清空',S.wipes,S.saves?`(寫回來 ${S.saves} 次)`:''],['太久沒動筆',S.lapses],['切走視窗',S.away],['掛機',S.idle||0]].filter(x=>x[1]>0);   // only what actually cost points
+  const nAns=answersIn(S);
   const gaps=reviewList(),best=bestOne(),backs=S.res.flatMap((r,k)=>(r?.rounds||[]).filter(x=>x.back).map(x=>({k,w:x.back.what})));
-  const open=nextOpen(S);
+  const open=nextOpen(S),left=open<0?S.scope?.left||[]:[],part=left.length>0&&isPart();
   const n=S.chunks.length,done=S.res.filter(r=>r?.rounds?.length||r?.skip).length;
   const st=(l,v)=>`<div><dt>${l}</dt><dd class="num">${v}</dd></div>`;
   const lookOf=k=>{const r=S.res[k],x=r.rounds[r.rounds.length-1];
-    return `<div class="look" id="lk${k}" hidden>${chunkHTML(S.chunks[k],'(這段只有頁面圖)')}<p class="small">你的回答</p><div class="ans">${esc(x.a||'(空白)')}</div>${x.good?ui.good(esc(x.good)):''}${x.gap?ui.gap(esc(x.gap)):''}<p class="fbx">${esc(x.feedback||'')}</p></div>`};
+    return `<div class="look" id="lk${k}" hidden>${chunkHTML(S.chunks[k],'(這段只有頁面圖)')}<p class="small">你的回答</p><div class="ans">${esc(x.a||'(空白)')}</div>${ui.good(x)}${ui.fix(x)}${ui.refs(r.rounds)}</div>`};
   $('#main').innerHTML=`<div class="wrap col done">
-   <h1>${sc.length<S.chunks.length-skips?`讀了 ${sc.length} / ${S.chunks.length-skips} 段`:'整份讀完了'}</h1>
+   <h1>${sc.length<S.chunks.length-skips?`讀了 ${sc.length} / ${S.chunks.length-skips} 段`:isPart()?'挑的章節讀完了':'整份讀完了'}</h1>
+   ${isPart()?`<p class="lede">這次挑的章節:${esc(someNames(S.scope.names))}。${S.scope.had.length?`之前讀過 ${S.scope.had.length} 節,`:''}${S.scope.left.length?`還有 ${S.scope.left.length} 節沒讀`:'全部章節都讀過了'}。</p>`:''}
    <section class="hero">${ui.track(n,done,0)}
-    <dl class="big">${st('完成',`${done} / ${n} 段`)}${st('寫了',`${nf(S.chars)} 字`)}${st('專注',`${Math.max(1,Math.round(S.spent/60000))} 分鐘`)}${st('最長連續',`${S.best||0} 段`)}</dl>
+    <dl class="big">${sc.length?st('理解分數',avg):''}${st('專注度',focus)}${S.recall?.score!=null?st('閉卷回想',S.recall.score):''}</dl>
+    ${loss.length?`<p class="small loss">專注度 −${100-focus}:${loss.map(([l,c,x])=>`${l} ${c} 次${x||''}`).join('、')}。${nAns>FOCUS_N?`你答了 ${nAns} 次,所以每次失誤扣得比較少。`:''}</p>`:''}
+    <dl class="stats">${st('完成',`${done} / ${n} 段`)}${st('寫了',`${nf(S.chars)} 字`)}${st('用時',`${Math.max(1,Math.round(S.spent/60000))} 分鐘`)}${S.grace?st('最長連續',`${S.best||0} 段`):''}</dl>
    </section>
    ${S.chunks.some(c=>c.stage)?`<section class="verdict"><h2>篩選卡</h2><p class="small">讀完骨架,這篇值得精讀嗎?寫下理由(不計時)。</p>
     <div class="seg" role="radiogroup" aria-label="篩選結果" id="vd">${VERDICT.map(([k,n])=>`<button role="radio" data-v="${k}" aria-checked="${S.verdict?.v===k}">${n}</button>`).join('')}</div>
     <textarea id="vwhy" spellcheck="false" placeholder="理由:例如這篇的方法哪一步能用在我的研究,或為什麼不相關。"></textarea>
-    ${ui.actions(`${ui.button('開始精讀這篇',{id:'todeep',kind:'go'})}<span class="small">會帶入略讀的回答,精讀不重複問同樣的角度</span>`,{id:'tdw',hidden:S.verdict?.v!=='deep'})}</section>`:''}
+    ${ui.actions(`${ui.button('挑章節精讀',{id:'todeep',kind:'go'})}<span class="small">會帶入略讀的回答,精讀不重複問同樣的角度</span>`,{id:'tdw',hidden:S.verdict?.v!=='deep'})}</section>`:''}
    <section><h2>每段分數</h2><div class="bars">${S.chunks.map((c,k)=>{const v=chunkScore(S.res[k]);return `<div class="br"><span class="small num">${k+1}</span><div class="t"${v==null?'':` style="--p:${v/100}"`}><span>${esc(S.res[k]?.skip?'不出題:'+S.res[k].reason:(c.t||'(頁面圖)').slice(0,60))}</span><b class="bt"><i></i></b></div><span class="num">${v??(S.res[k]?.skip?'略':'—')}</span>${v!=null&&v<LOW?ui.button('回去看',{kind:'ghost look-btn',attrs:`data-k="${k}" aria-expanded="false" aria-controls="lk${k}"`}):'<span></span>'}</div>${v!=null&&v<LOW?lookOf(k):''}`}).join('')}</div></section>
-   <dl class="stats">${st('理解分數',avg)}${st('專注度',focus)}${S.recall?.score!=null?st('閉卷回想',S.recall.score):''}${st('被清空',S.wipes)}${st('切走視窗',S.away)}${S.guard||S.idle?st('掛機',S.idle||0):''}</dl>
-   <p class="small">專注度 = 100 − 8×被清空 − 4×停筆沒字 − 6×切走視窗${S.guard||S.idle?` − ${IDLE_COST}×掛機`:''}</p>
    ${backs.length?`<section class="best"><h2>之前卡住,這次說清楚了</h2><ul class="pts backs">${backs.map(b=>`<li>${esc(b.w)}(第 ${b.k+1} 段)</li>`).join('')}</ul></section>`:''}
    ${best?`<section class="best"><h2>答得最好的一段</h2><p><b>第 ${best.k+1} 段(${best.v} 分)</b>:${esc(best.g)}</p></section>`:''}
-   <section class="review"><h2>最該回頭看的地方</h2>${gaps.length?`<ul class="pts">${gaps.map(o=>`<li><b>第 ${o.k+1} 段(${o.v} 分)</b>:${esc(o.g)}</li>`).join('')}</ul>${ui.button('存成檔案',{id:'rvsave'})}<div id="rvo"></div>`:'<p>沒有明顯的缺口。</p>'}</section>
-   ${open>=0?ui.actions(`${ui.button(`從第 ${open+1} 段繼續`,{id:'goon',kind:'go'})}<span class="small">還有 ${n-done} 段沒讀</span>`):''}
-   ${ui.actions(`${ui.button('複製筆記',{id:'cp'})}${ui.button('複製完整筆記',{id:'cpf',kind:'ghost'})}${ui.button('下載紀錄',{id:'dlrec',kind:'ghost'})}${ui.button('同一份再讀一次',{id:'again'})}${ui.button('讀新的一份',{id:'new',kind:open<0?'go':''})}`)}
+   <section class="review"><h2>最該回頭看的地方</h2>${gaps.length?`<ul class="pts">${gaps.map(o=>`<li><b>第 ${o.k+1} 段(${o.v} 分)</b>:${esc(o.g)}</li>`).join('')}</ul>`:'<p>沒有明顯的缺口。</p>'}</section>
+   ${ui.actions(`${open>=0?ui.button(goOnText(S),{id:'goon',kind:'go'}):part?ui.button('接著讀其他章節',{id:'more2',kind:'go'}):''}${ui.button('存筆記',{id:'nsave'})}${ui.button('讀新的一份',{id:'new',kind:open<0&&!part?'go':''})}${open>=0?`<span class="small">${pendingOf(S)?'你的回答已經存好,還沒批改':`還有 ${n-done} 段沒讀`}</span>`:''}`)}
+   <details class="more"><summary>更多</summary>${ui.actions(`${left.length&&(open>=0||!part)?ui.button(part?'接著讀其他章節':left.length===1&&left[0]==='附錄'?'接著讀附錄':'接著讀沒讀的部分',{id:'more2'}):''}${gaps.length?ui.button('只存要回頭看的',{id:'rvsave'}):''}${ui.button('複製精簡筆記',{id:'cp'})}${ui.button('複製完整筆記',{id:'cpf'})}${ui.button('同一份再讀一次',{id:'again'})}`,{tight:true})}</details>
    <div id="cpo"></div>
-   ${S.md&&mdTail(S.text)?'<details class="raw" id="tl0"><summary>講義的重點整理和自我檢查(不出題,自己對)</summary><div class="text md" id="tlm"></div></details>':''}
+   ${S.md&&mdTail(S.text)?'<details class="raw" id="tl0"><summary>講義的重點整理和自我檢查(不出題,自己對)</summary><div class="rtext md" id="tlm"></div></details>':''}
   </div>`;
   if($('#tlm'))$('#tlm').innerHTML=mdHTML(mdTail(S.text));
   document.querySelectorAll('.look-btn').forEach(b=>b.onclick=()=>{const el=$('#lk'+b.dataset.k),open=el.hidden;el.hidden=!open;b.setAttribute('aria-expanded',open);b.textContent=open?'收起':'回去看'});
-  if($('#rvsave'))$('#rvsave').onclick=async()=>{
-    const md=reviewMd(gaps),name=((S.title||'').replace(/[\\/:*?"<>|\x00-\x1f]/g,'').trim().slice(0,80)||'閱讀筆記')+'-回頭看.md';
-    const how=await saveFile(name,md);
+  const toFile=async(tail,md)=>{
+    const how=await saveFile(((S.title||'').replace(/[\\/:*?"<>|\x00-\x1f]/g,'').trim().slice(0,80)||'閱讀筆記')+tail+'.md',md);
     if(how==='saved')return toast('已存成檔案');
     if(how==='declined')return toast('沒有存檔');
-    try{await navigator.clipboard.writeText(md);toast('這裡不能存檔,已改成複製')}
-    catch{$('#rvo').innerHTML='<textarea id="rvout" readonly></textarea>';$('#rvout').value=md;$('#rvout').select();toast('這裡不能存檔,請從下方框框手動複製')}
+    copyMd(md,'這裡不能存檔,已改成複製','這裡不能存檔,請從下方框框手動複製');
   };
   mathAll();
   if($('#vd')){
     $('#vwhy').value=S.verdict?.why||'';
     document.querySelectorAll('#vd button').forEach(b=>b.onclick=()=>{S.verdict={...S.verdict,v:b.dataset.v};document.querySelectorAll('#vd button').forEach(x=>x.setAttribute('aria-checked',x===b));$('#tdw').hidden=b.dataset.v!=='deep';save()});
-    restart($('#todeep'),toDeep);
+    $('#todeep').onclick=toDeep;
     $('#vwhy').oninput=e=>{S.verdict={...S.verdict,why:e.target.value};save()};
   }
-  const copyMd=async(md,msg)=>{
+  const copyMd=async(md,msg,no='請從下方框框手動複製')=>{
     try{await navigator.clipboard.writeText(md);toast(msg)}
-    catch{$('#cpo').innerHTML='<textarea id="copyout" readonly></textarea>';$('#copyout').value=md;$('#copyout').select();toast('請從下方框框手動複製')}
+    catch{$('#cpo').innerHTML='<textarea id="copyout" readonly></textarea>';$('#copyout').value=md;$('#copyout').select();toast(no)}
   };
+  $('#nsave').onclick=()=>toFile('-筆記',notesFull({avg,focus}));
+  if($('#rvsave'))$('#rvsave').onclick=()=>toFile('-回頭看',reviewMd(gaps));
   $('#cp').onclick=()=>copyMd(notesBrief({avg,focus}),'已複製精簡筆記');
-  $('#dlrec').onclick=()=>downloadRec({title:S.title,md:recMd(S),id:S.sid});
   $('#cpf').onclick=()=>copyMd(notesFull(),'已複製完整筆記');
   if($('#goon'))restart($('#goon'),goOn);
+  if($('#more2'))$('#more2').onclick=toMore;
   restart($('#again'),start);
-  $('#new').onclick=()=>{S=blank();PDF=null;renderSetup()};   // the summary stays on the start screen
+  $('#new').onclick=()=>{S=blank();PDF=null;renderSetup()};   // the summary stays in the list of what has been read
 }

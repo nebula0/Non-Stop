@@ -1,7 +1,7 @@
 /* Non-stop · reading, writing, grading and feedback */
 /* ---------- flow ---------- */
-function errBox(where,e,retry){
-  where.innerHTML=`<div class="err"><p id="em"></p><div class="row">${DEAD.includes(e?.code)?'':'<button id="retry" class="go">重試</button>'}<button id="bail" class="ghost">結束並看分數</button></div></div>`;
+function errBox(where,e,retry,kept=false){
+  where.innerHTML=`<div class="err"><p id="em"></p>${kept?'<p class="small">你的回答已經存好,晚點回來會直接接著批改。</p>':''}<div class="row">${DEAD.includes(e?.code)?'':'<button id="retry" class="go">重試</button>'}<button id="bail" class="ghost">結束並看分數</button></div></div>`;
   $('#em').textContent=errText(e);
   const r=$('#retry');if(r)r.onclick=retry;
   $('#bail').onclick=goDone;
@@ -9,17 +9,22 @@ function errBox(where,e,retry){
 async function start(){
   viewing=false;S.sid=newId();
   S.chunks=buildChunks();if(!S.chunks.length)return;
+  S.scope=scopeOf();
   qStarted();
   if(!S.title&&S.chunks[0].md)S.title=mdTitle(S.text);
   if(!S.title)S.title=(S.text.trim().split('\n')[0]||'').slice(0,30);
-  S.verdict=null;S.recall=null;S.work=0;S.idx=0;S.res=[];S.wipes=0;S.lapses=0;S.away=0;S.idle=0;S.spent=0;S.chars=0;S.streak=0;S.best=0;S.cw=false;S.ms='';S.chat={};S.expl={};S.past=[];qp={};ep={};
+  S.verdict=null;S.recall=null;S.pending=null;S.work=0;S.sess=0;S.idx=0;S.res=[];S.wipes=0;S.saves=0;S.lapses=0;S.away=0;S.idle=0;S.spent=0;S.chars=0;S.streak=0;S.best=0;S.cw=false;S.ms='';S.chat={};S.expl={};S.past=[];qp={};ep={};
   if(!S.file){S.blocks=null;S.layout=null}
   if(S.bg?.key!==bgKey()){S.bg=null;bgP=null}
   loadPast();
   ensureExpl(0);ensureQuestion(0).catch(()=>{}).then(()=>ensureBg());
   goRead(readSec(0));
 }
-async function resume(){
+async function resume(at=S.at){
+  const long=Date.now()-(at||0)>AWAY;
+  S.sess=0;mySync();
+  if(!S.sid)S.sid=newId();
+  seen=readKey(SAVER)?.n||0;
   qp={};ep={};bgP=null;if(S.bg&&!S.bg.text)S.bg=null;
   if(S.md&&!S.past)loadPast();
   aiReady.then(()=>ensureBg());
@@ -27,25 +32,36 @@ async function resume(){
     $('#main').innerHTML=`<div class="wrap narrow">${ui.wait('載入上次的 PDF…')}</div>`;
     if(!(await restorePdf()))toast('這個瀏覽器裡找不到上次的 PDF,頁面圖會缺。回首頁可以重新選擇同一份 PDF。');
   }
-  if(S.phase==='break'||S.phase==='warm')goWarm();
+  const pd=pendingOf(S);
+  if(pd&&S.res[pd.k]?.q){   // handed in before, not graded yet
+    S.idx=pd.k;S.phase='grade';pips();
+    $('#main').innerHTML=`<div class="wrap">${ui.wait('連線 Claude,接著批改你的回答…')}</div>`;
+    await aiReady;
+    if(S.phase==='grade'&&S.pending===pd)goGrade(pd.q,pd.a,!!pd.voice,pd.raw);
+    return;
+  }
+  if((S.phase==='break'||S.phase==='warm')&&!long)goWarm();
+  else if(S.phase==='break'||S.phase==='warm'){S.idx++;goRecap()}
   else if(S.phase==='rfb'&&S.recall?.score!=null)goRecallFb();
-  else if(S.phase==='rgrade'&&S.recall)goRecallGrade(S.recall.a||'',!!S.recall.voice,S.recall.raw??S.recall.a??'');
+  else if(S.phase==='rgrade'&&S.recall)goRecallGrade(S.recall.a||'',!!S.recall.voice,S.recall.raw);
   else if(FIN.includes(S.phase)){S.recall=null;goRecall()}
-  else if(S.res[S.idx]?.rounds?.length)goFb();else goRead(readSec(S.idx));
+  else if(S.res[S.idx]?.rounds?.length)goFb();
+  else if((long||S.phase==='pause')&&S.res.slice(0,S.idx).some(r=>r?.rounds?.length))goRecap();else goRead(readSec(S.idx));
 }
 const slideMode=c=>!!(PDF&&S.perPage&&c.pages?.length);
 // a chunk touching a messy page shows whole pages instead of crops
 const cropMode=c=>!!(PDF&&S.layout&&c.segs?.length&&!(c.pages||[]).some(p=>S.layout.pages[p-1]?.messy));
 const visual=c=>slideMode(c)||cropMode(c);
 function srcBlock(c){
-  if(visual(c))return '<div class="pages" id="pg"></div><details class="raw"><summary>抽出的文字</summary><p class="text" id="tx"></p></details>';
-  return `<p class="text" id="tx"></p>${PDF&&c.pages?.length?'<div class="pages" id="pg"></div>':''}`;
+  if(visual(c))return '<div class="pages" id="pg"></div><details class="raw"><summary>抽出的文字</summary><p class="rtext" id="tx"></p></details>';
+  return `<p class="rtext" id="tx"></p>${PDF&&c.pages?.length?'<div class="pages" id="pg"></div>':''}`;
 }
-function srcHTML(c){return visual(c)?`<div class="src">${srcBlock(c)}${exHTML()}</div>`:`<div class="src">${exHTML()}${srcBlock(c)}</div>`}
+// while answering, the explanation starts closed: the text is enough, and rewording the explanation is not recall
+function srcHTML(c){return visual(c)?`<div class="src">${srcBlock(c)}${exHTML(false)}</div>`:`<div class="src">${exHTML(false)}${srcBlock(c)}</div>`}
 function fillSrc(c){
   const two=!!(PDF&&c.pages?.length);
   if(c.md){
-    const d=document.createElement('div');d.id='tx';d.className='text md';d.innerHTML=mdChunkHTML(c);d.querySelectorAll('a').forEach(a=>a.replaceWith(...a.childNodes));   // a click would open a tab and count as leaving; links work on the summary
+    const d=document.createElement('div');d.id='tx';d.className='rtext md';d.innerHTML=mdChunkHTML(c);d.querySelectorAll('a').forEach(a=>a.replaceWith(...a.childNodes));   // a click would open a tab and count as leaving; links work on the summary
     $('#tx').replaceWith(d);mdMath(d);return}
   $('#tx').textContent=c.t||(two?'這頁沒有文字,內容請看頁面圖。':'這頁沒有文字。重新選擇同一份 PDF 才看得到頁面圖。');
   if(cropMode(c))renderCrops(c);else if(two)renderPages(c.pages);
@@ -57,12 +73,12 @@ function goRead(sec){
   // slides: big page, narrow side column. Plain text: one column, so everything shares the same edges
   const side=visual(c)&&S.explain,plain=!visual(c)&&!two;
   $('#main').innerHTML=`${ui.timer()}<div class="wrap ${plain?'col':''}">
-   <div class="rbar"><span class="num" id="cd">${sec}</span><span class="lab" id="lb">秒・閱讀・第 ${S.idx+1} / ${S.chunks.length} 段${stageTag(c)}</span>
+   <div class="rbar"><span class="num" id="cd">${sec}</span><span class="lab" id="lb">秒・<span id="rs">閱讀</span>・第 ${S.idx+1} / ${S.chunks.length} 段${stageTag(c)}</span>
     <span class="rbtn"><button id="more" title="快捷鍵 +">+15 秒 <kbd>+</kbd></button><button id="done" class="ink" title="快捷鍵 Enter">讀完了 <kbd>Enter</kbd></button></span></div>
    <div id="eb"></div>
    ${visual(c)
      ?`<div class="reader ${S.explain?'two':''} ${slideMode(c)?'wide':''}"><div>${S.idx===0&&S.layout?.meta?'<section class="meta"><p class="small">論文資訊(不出題)</p><div id="mc"></div></section>':''}${srcBlock(c)}</div>${side?`<div>${exHTML()}${askHTML()}</div>`:''}</div>`
-     :`<div class="reader ${two?'two':''}"><p class="text" id="tx"></p>${two?'<div class="pages" id="pg"></div>':''}</div>${exHTML()}`}
+     :`<div class="reader ${two?'two':''}"><p class="rtext" id="tx"></p>${two?'<div class="pages" id="pg"></div>':''}</div>${exHTML()}`}
    ${side?'':askHTML()}
   </div>`;
   fillSrc(c);if(S.idx===0)renderMeta();
@@ -75,13 +91,13 @@ function goRead(sec){
   const idx=S.idx,mine=T;
   ensureQuestion(idx).then(()=>{
     if(!S.res[idx]?.skip||T!==mine)return;
-    T.dur=Math.min(T.dur,now()-T.t0+5000);
+    T.dur=Math.min(T.dur,readUsed()+5000);
     $('#lb').textContent=`不出題:${S.res[idx].reason}。5 秒後跳下一段`;
     ensureQuestion(idx+1).catch(()=>{});
     ensureExpl(idx+1);
   }).catch(()=>{});
 }
-function addRead(){if(T?.kind!=='read')return;T.dur+=15000;const c=$('#cd');if(c&&!T.paused)c.textContent=Math.ceil(Math.max(0,T.dur-(now()-T.t0))/1000);toast('多 15 秒')}
+function addRead(){if(T?.kind!=='read')return;T.dur+=15000;showRead()}
 // streak: chunks in a row without a wipe; milestones at 1/4, 1/2, 3/4 of the chunks
 const MILES=[[.75,'剩四分之一了'],[.5,'過半了'],[.25,'四分之一了']];
 function tally(){
@@ -91,7 +107,9 @@ function tally(){
   return m?`${m[1]}。你已經寫了 ${nf(S.chars)} 字。`:'';
 }
 function nextChunk(){const ms=tally();if(ms&&!(S.idx+1<S.chunks.length&&S.brk&&(S.work||0)>=BREAK_AFTER))milestone(ms);else S.ms=ms;
-  if(S.idx+1>=S.chunks.length){canRecall()?goRecall():goDone()}else if(S.brk&&(S.work||0)>=BREAK_AFTER)goBreak();else{S.idx++;goRead(readSec(S.idx))}}
+  // chunks another tab has already answered are passed over
+  while(S.idx+1<S.chunks.length&&S.res[S.idx+1]?.rounds?.length)S.idx++;
+  if(S.idx+1>=S.chunks.length){canRecall()?goRecall():goDone()}else if(sittingOver())goPause();else if(S.brk&&(S.work||0)>=BREAK_AFTER)goBreak();else{S.idx++;goRead(readSec(S.idx))}}
 async function renderPages(pages){
   const box=$('#pg');if(!box||!PDF)return;
   for(const p of pages.slice(0,4)){if(!box.isConnected)return;try{await zoomPage(box,p,S.idx)}catch(e){console.error(e)}}
@@ -99,7 +117,7 @@ async function renderPages(pages){
 async function endRead(){
   if(!T||T.kind!=='read')return;
   chatCtl?.abort();
-  S.spent+=Math.min(now()-T.t0,T.dur);T=null;
+  S.spent+=Math.min(readUsed(),T.dur);T=null;
   const b=$('#done');if(b)b.disabled=true;const m=$('#more');if(m)m.disabled=true;
   const i=S.idx,live=()=>S.phase==='read'&&S.idx===i;  // 提早結束 while waiting must not reopen the writing screen
   const wait=async()=>{
@@ -112,6 +130,7 @@ async function endRead(){
 }
 function goWrite(){
   const r=S.res[S.idx],k=r.rounds.length,d=D(),c=S.chunks[S.idx];
+  if(k&&!r.rounds[k-1].follow_up)return goFb();   // answered in another tab meanwhile
   const q=k===0?r.q:r.rounds[k-1].follow_up;
   const dur=(k===0?d.write:d.fuWrite)*1000,early=k===0?d.early:d.fuEarly;
   S.phase='write';pips();
@@ -119,29 +138,36 @@ function goWrite(){
    <p class="q wq"><small>${k===0?`第 ${S.idx+1} 段${stageTag(c)}・用自己的話解釋`:`追問 ${k} / ${d.fu}`}</small><span id="qq"></span></p>
    ${srcHTML(c)}
    <section class="ww">
-    ${ui.writeBox({label:'你的回答',hint:`${early} 秒後可以提早交;看原文時捲動或點一下也算在動`,src:true})}
+    ${ui.writeBox({label:'你的回答',hint:`${early} 秒後可以提早交${S.grace?';看原文時捲動或點一下也算在動':''}`,src:true})}
    </section>
   </div></div></div>`;
   fillSrc(c);showEx(S.idx);
   $('#qq').textContent=q;math($('#qq'));
-  // phones: the source folds away at the first keystroke; the button brings it back and then it stays
+  // phones start with the source folded, so the question stays in view above the keyboard; the button brings it back
   const g=$('#wg'),st=$('#srct'),fold=v=>{g.classList.toggle('folded',v);st.textContent=v?'看原文':'收起原文';st.setAttribute('aria-expanded',!v);$('#main').scrollTop=0};
-  let auto=true;
   st.onpointerdown=e=>e.preventDefault();   // keep the keyboard open
-  st.onclick=()=>{auto=false;fold(!g.classList.contains('folded'))};
-  $('#ans').addEventListener('input',()=>{if(auto&&matchMedia('(max-width:620px)').matches){auto=false;fold(true)}});
+  st.onclick=()=>fold(!g.classList.contains('folded'));
+  if(matchMedia('(max-width:620px)').matches)fold(true);
   bindWriteBox($('#wr'),{q,dur,early:early*1000});
 }
 // runs a writeBox: idle heat, wipes, timers. el is the .write screen that heats up.
 function bindWriteBox(el,{q,dur,cb=null,early=dur/2}){
   const ta=$('#ans');
-  W={t0:now(),dur,last:now(),go:false,q,cb,early,el,typed:false,wiped:false,st:''};   // go: the learner has typed; stopping counts only after that
-  const type=()=>{if(W){W.go=true;W.last=now()}};
-  const bump=()=>{if(W?.go)W.last=now()};
-  ta.addEventListener('input',()=>{if(W){W.typed=W.typed||!!ta.value.trim();W.wiped=false}});
-  ['input','keydown','compositionstart','compositionupdate','compositionend'].forEach(ev=>ta.addEventListener(ev,type));
+  W={t0:now(),dur,last:now(),q,cb,early,el,lost:null,gone:false,late:false,back:0,st:''};
+  const bump=()=>{if(W)W.last=now()};
+  // after a wipe the text comes back once enough new text is there; never while an input method is still composing
+  const typed=e=>{
+    if(!W)return;
+    if(ta.value.trim())W.gone=W.late=false;
+    if(!W.lost)return;
+    const left=BACK_N-ta.value.replace(/\s/g,'').length,el=$('#wn');
+    if(el)el.textContent=left>0?`還差 ${left} 個字`:'';
+    if(left<=0&&!e.isComposing)rescue(ta);
+  };
+  ta.addEventListener('input',typed);ta.addEventListener('compositionend',()=>typed({isComposing:false}));
+  ['input','keydown','compositionstart','compositionupdate','compositionend'].forEach(ev=>ta.addEventListener(ev,bump));
   ta.addEventListener('paste',e=>{e.preventDefault();toast('不能貼上,請用自己的話打。')});
-  const ph=()=>{ta.placeholder=S.voice?'語音模式:用系統聽寫說出來。Mac 連按兩下 fn,Windows 按 Win+H,手機按鍵盤上的麥克風。語言設成中文(台灣)。':'直接開始打,不要停。可以看原文,但要用自己的話。'};ph();
+  const ph=()=>{ta.placeholder=S.voice?`語音模式:用系統聽寫說出來。Mac 連按兩下 fn,Windows 按 Win+H,手機按鍵盤上的麥克風。${toTrad()?'語言設成中文(台灣)。':''}`:'直接開始打,不要停。可以看原文,但要用自己的話。'};ph();
   let ccT;const ccSoon=()=>{clearTimeout(ccT);if(S.voice)ccT=setTimeout(()=>ccLive(ta),900)};
   ta.addEventListener('input',e=>{if(!e.isComposing)ccSoon()});ta.addEventListener('compositionend',ccSoon);
   $('#vo').onchange=e=>{S.voice=e.target.checked;savePrefs();ph();if(S.voice)loadCC().then(()=>ccLive(ta),()=>{});ta.focus()};
@@ -153,8 +179,16 @@ function bindWriteBox(el,{q,dur,cb=null,early=dur/2}){
   T={kind:'write'};
   ta.focus();
 }
+// puts the wiped text back in front of what was typed since
+function rescue(ta){
+  const l=W.lost;W.lost=null;W.back=now();
+  ta.value=l.text+(/[\w,.;:]$/.test(l.text)&&/^\w/.test(ta.value)?' ':'')+ta.value;
+  ta.setSelectionRange(ta.value.length,ta.value.length);ta.scrollTop=ta.scrollHeight;
+  S.saves++;S.streak=l.streak;S.cw=l.cw;
+}
 function submit(){
   if(!W)return;
+  if(W.lost)rescue($('#ans'));   // time ran out before it could be earned back
   const a=$('#ans').value.trim();S.spent+=Math.min(now()-W.t0,W.dur);const q=W.q,cb=W.cb;W=null;T=null;
   S.chars=(S.chars||0)+a.replace(/\s/g,'').length;
   if(cb)return cb(a);
@@ -163,6 +197,8 @@ function submit(){
 async function goGrade(q,a,voice,raw){
   S.phase='grade';pips();
   const i=S.idx,r=S.res[i],left=D().fu-r.rounds.length;
+  // stored before Claude is asked: a usage limit or a closed page must not cost the answer
+  if(a){S.pending={k:i,n:r.rounds.length,q,a,...(voice?{voice:true}:{}),...(raw!=null?{raw}:{})};save()}
   $('#main').innerHTML=`<div class="wrap">${ui.wait('批改中…','gl')}
    <p class="q" id="gq"></p><div class="ans" id="ga"></div><div class="score num" id="gs" hidden></div><p class="fbx" id="gg"></p><p class="fbx" id="gf"></p><div id="eb"></div></div>`;
   $('#gq').textContent=q;$('#ga').textContent=a||'(空白)';math($('#gq'));math($('#ga'));
@@ -185,50 +221,45 @@ async function goGrade(q,a,voice,raw){
     let fa=a;
     if(voice&&g.fixed){const t=(await toTW(g.fixed.trim()));if(!live())return;if(t&&t.length<=a.length*1.6+40&&t.length>=a.length*.5)fa=t}
     delete g.fixed;
-    const ty=pointTally({points:S.res[i].points,rounds:[...r.rounds,g]});if(ty&&!g.gap&&ty.need.every(n=>ty.got.has(n)))g.follow_up='';   // every point asked about is covered: nothing to follow up
-    r.rounds.push({q,a:fa,...(voice?{voice:true,raw}:{}),...g});save();goFb();
+    const ty=pointTally({points:S.res[i].points,rounds:[...S.res[i].rounds,g]});if(ty&&!g.gap&&ty.need.every(n=>ty.got.has(n)))g.follow_up='';   // every point asked about is covered: nothing to follow up
+    S.res[i].rounds.push({q,a:fa,...(voice?{voice:true,raw}:{}),...g});S.pending=null;save();goFb();
   }catch(e){
     if(e?.code==='cancelled'||!live())return;
-    noteDead(e);$('#gl').textContent='批改失敗';errBox($('#eb'),e,()=>goGrade(q,a,voice,raw));
+    noteDead(e);$('#gl').textContent='批改失敗';errBox($('#eb'),e,()=>goGrade(q,a,voice,raw),!!a&&!storeBad.main);
   }finally{clearInterval(iv);gradeCtl=null}
 }
 function goFb(){
   S.phase='fb';save();saveRec(S);pips();
   const i=S.idx,r=S.res[i],d=D(),x=r.rounds[r.rounds.length-1],up=r.rounds.length>1?x.score-r.rounds[r.rounds.length-2].score:0;
   const fu=d.fu-(r.rounds.length-1)>0&&x.follow_up?x.follow_up:'';
-  const last=i===S.chunks.length-1;
+  const last=i===S.chunks.length-1,refs=fu?'':ui.refs(r.rounds);
   const ty=pointTally(r),fresh=ty?[...ty.got.values()].filter(g=>g.k===r.rounds.length-1).length:0;
-  const rest=ty?(r.points||[]).filter((p,k)=>!ty.got.has(k+1)):[];
+  const rest=ty?(r.points||[]).filter((p,k)=>!ty.got.has(k+1)):r.points||[];
   // what the answer covered, each with a quote from the learner; points not covered yet stay hidden while a follow-up is open
   const got=ty?[...ty.got].sort((a,b)=>b[1].k-a[1].k||a[0]-b[0]):[];
   const gotHTML=got.length?`<h2 class="sec">你說到的要點(${ty.got.size} / ${ty.need.length}${fresh&&r.rounds.length>1?`・這次多補了 ${fresh} 個`:''})</h2><ul class="pts got">${got.map(([n,g])=>`<li>${esc(r.points[n-1])}${g.k===r.rounds.length-1&&r.rounds.length>1?' <span class="tag">這次補上</span>':''}${g.quote?`<q>${esc(g.quote)}</q>`:''}</li>`).join('')}</ul>`:'';
   if(!fu){ensureQuestion(i+1).catch(()=>{});ensureExpl(i+1)}
   $('#main').innerHTML=`<div class="wrap col fbp">
    <p class="small">第 ${i+1} / ${S.chunks.length} 段・${r.rounds.length===1?'第一次回答':'追問 '+(r.rounds.length-1)}</p>
-   ${ui.scoreRow(x)}
-   ${up>0?`<p class="small up">比上一次回答多 ${up} 分</p>`:''}
-   ${apHTML(x)}
+   ${ui.scoreRow(x,{up})}
+   ${apResult(x)}
    ${ui.question(x.q,{label:r.rounds.length>1?`追問 ${r.rounds.length-1} 的題目`:'題目'})}
    ${ui.mine(x,'語音辨識原文(校正前)')}
    ${x.back?`<p class="back"><b id="bkw"></b><span class="small" id="bkq"></span></p>`:''}
-   ${x.good?ui.good():''}
-   ${x.gap?ui.gap():''}
-   <p class="fbx" id="fbt"></p>
+   ${ui.good(x,true)}
+   ${ui.fix(x,true)}
    ${gotHTML}
-   <details class="ex" id="rfd"${fu?'':' open'}><summary>${fu?'參考回答(想先自己答追問,就先不要打開)':'參考回答'}</summary><div id="rf" class="ext"></div></details>
+   ${apHTML()}
    ${fu?`<section class="fu"><p class="small">追問 ${r.rounds.length} / ${d.fu}</p><p class="q" id="fq"></p></section>`
-    :`${ty?(rest.length?`<details class="raw"><summary>${got.length?'這段其他的要點':'這段的要點'}(${rest.length})</summary><ul class="pts">${rest.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`:''):ui.list('這段的要點',r.points)}<p>本段得分 <b class="num">${chunkScore(r)}</b></p>`}
+    :`${refs}${(refs||got.length)&&rest.length?`<details class="ptd"><summary>${got.length?'這段其他的要點':'這段的要點'}</summary>${ui.list('',rest)}</details>`:ui.list('這段的要點',rest)}<p>本段得分 <b class="num">${chunkScore(r)}</b></p>`}
    ${ui.actions((fu?`${ui.button('回答追問',{id:'nx',kind:'go'})}${ui.button('跳過追問',{id:'sk',kind:'ghost'})}`
-     :`${ui.button(last?'看總結':'下一段',{id:'nx',kind:'go'})}<span class="small">Enter</span>`)+(S.guard?'<span class="small idle-msg" id="im" aria-live="polite"></span><i class="idle-line" id="il"></i>':''),{sticky:true})}
+     :ui.button(`${last?'看總結':'下一段'} <kbd>Enter</kbd>`,{id:'nx',kind:'go'}))+(S.guard?'<span class="small idle-msg" id="im" aria-live="polite"></span><i class="idle-line" id="il"></i>':''),{sticky:true})}
    ${exHTML(false)}
    ${askHTML()}
   </div>`;
   $('#ya').textContent=x.a||'(空白)';
-  $('#fbq').textContent=x.q||'';math($('#fbq'));
+  $('#fbq').textContent=$('#fbv').textContent=x.q||'';math($('#fbq'));math($('#fbv'));
   if($('#yr'))$('#yr').textContent=x.raw;
-  $('#fbt').textContent=x.feedback||'';
-  if(x.gap)$('#gp').textContent=x.gap;
-  if(x.good)$('#gdt').textContent=x.good;
   if(x.back){$('#bkw').textContent='上次卡在「'+x.back.what+'」,這次說清楚了。';$('#bkq').textContent=' 你寫的:「'+x.back.quote+'」'}
   if(fu)$('#fq').textContent=fu;
   bindAppeal(i,x,d.fu-(r.rounds.length-1));
@@ -238,56 +269,6 @@ function goFb(){
   $('#nx').onclick=leave(fu?goWrite:nextChunk);
   const sk=$('#sk');if(sk)sk.onclick=()=>{x.follow_up='';save();goFb()};
   bindAsk();showEx(i);
-  refNow=x;ensureRef(i,x);showRef();
   $('#nx').focus();
-  T=S.guard?{kind:'fb',last:now(),lim:idleLimit($('.fbp').querySelectorAll('.ans,.good,.fbx,.gap,.fu,.pts')),n:0,st:''}:null;
-}
-
-/* ---------- reference answer for a graded question (its own request, so older graded answers get one too) ---------- */
-let refNow=null;const refJob=new WeakMap();
-function refPrompt(i,x){
-  const c=S.chunks[i],r=S.res[i],k=r.rounds.indexOf(x),prev=earlier(i,false);
-  const hist=r.rounds.slice(0,k).map((y,j)=>`問${j+1}:${y.q}\n答${j+1}:${cut(y.a,400)||'(空白)'}`).join('\n');
-  return `你是費曼學習法的家教。學習者讀完下面這段,回答了一題,也看過批改。請寫一份「參考回答」,讓學習者對照自己漏了什麼。
-- 直接回答「這一題」,寫成一份會拿高分的回答。題目要求舉例或計算時,把例子或計算完整做一遍。
-- 控制在 3 到 6 句,像學習者自己會寫的話,講給聰明但沒讀過這份文件的高中生聽。不要照抄原文。
-- 內容要以原文和頁面圖為準。批改指出的缺漏,要在回答裡補上。題目沒問的不要多寫。
-- 只輸出回答本身,不要開場白,不要評論學習者的回答。
-${STE}
-${bgBlock()}${prev?'\n前面段落:\n'+prev+'\n':''}
-本段原文:
-"""
-${forAI(c).slice(0,6000)||NOTEXT}
-"""
-本段關鍵要點:${(r.points||[]).join(';')}
-${hist?'\n本段之前的問答:\n'+hist+'\n':''}
-這一題:${x.q}
-學習者的回答:
-"""
-${x.a||'(空白)'}
-"""
-批改:${x.feedback||''}${x.gap?'\n缺漏:'+x.gap:''}`;
-}
-function ensureRef(i,x){
-  if(x.ref||refJob.has(x))return;
-  const job={text:''};refJob.set(x,job);
-  (async()=>{
-    try{
-      await aiReady;
-      const r=await askText(i,refPrompt(i,x),{cache:false,...OPUS,effort:'low',onText:({text})=>{job.text=text;if(refNow===x)showRef()}});
-      if(!r.text?.trim())throw{code:'upstream_error'};
-      x.ref=r.text.trim();refJob.delete(x);
-      if(S.res[i]?.rounds?.includes(x))save();
-    }catch(e){noteDead(e);job.err=errText(e)}
-    if(refNow===x)showRef();
-  })();
-}
-function showRef(){
-  const el=$('#rf'),x=refNow;if(!el||!x)return;
-  const job=refJob.get(x);
-  el.textContent=x.ref||(job?.err?job.err+' ':job?.text)||'正在寫參考回答…';
-  if(!x.ref&&job?.err){
-    const b=document.createElement('button');b.type='button';b.className='ghost';b.textContent='再試一次';
-    const i=S.idx;b.onclick=()=>{refJob.delete(x);ensureRef(i,x);showRef()};el.append(b);
-  }else math(el);
+  T=S.guard?{kind:'fb',last:now(),lim:idleLimit($('.fbp').querySelectorAll('.ans,.good,.fix,.fu,.ref,.pts')),n:0,st:''}:null;
 }

@@ -60,12 +60,11 @@ ${bgBlock()}
 本段要求:${explLimits(c)}
 ${prev?'前面段落:\n'+prev+'\n\n':''}本段原文:
 """
-${forAI(c).slice(0,6000)||NOTEXT}
-"""`;
+${forAI(c).slice(0,SRC_MAX)||NOTEXT}
+"""${ownNote('tell')}`;
 }
-function exHTML(open=true){return (S.explain?`<details class="ex"${open?' open':''}>`+'<summary>Claude 的解釋</summary><div id="ex" class="ext"></div></details>':'')+bgHTML()}
+function exHTML(open=true){return (S.explain?`<details class="ex"${open?' open':''}>`+'<summary>Claude 的解釋</summary><div id="ex" class="ext"></div></details>':'')}
 function showEx(i){
-  showBg();
   const el=$('#ex');if(!el||S.idx!==i)return;
   const e=S.expl?.[i];
   if(e?.err&&!e.text){el.innerHTML='<p class="small" id="exe"></p><button id="exr">重試</button>';$('#exe').textContent=e.err;$('#exr').onclick=()=>{delete S.expl[i];ensureExpl(i)};return}
@@ -143,16 +142,17 @@ function bigSvg(html){
 }
 function ensureExpl(i){
   if(!S.explain||i>=S.chunks.length||ep[i]||S.expl?.[i])return;
+  const mine=mineOf(),E=ep;
   ep[i]=(async()=>{
     if(S.res[i]?.skip||!S.explain){delete ep[i];showEx(i);return}
     const rec=(S.expl||(S.expl={}))[i]={text:''};
     showEx(i);
     const ctl=exCtl[i]=new AbortController();
     if(i>0){ensureBg();await bgReady()}
-    if(ctl.signal.aborted){if(S.expl?.[i]===rec)delete S.expl[i];delete ep[i];delete exCtl[i];return}
-    try{const r=await askText(i,explPrompt(i),{...OPUS,effort:'high',signal:ctl.signal,onText:({text})=>{rec.text=text;showEx(i)}});rec.text=r.text}
+    if(ctl.signal.aborted){if(S.expl?.[i]===rec)delete S.expl[i];delete E[i];if(exCtl[i]===ctl)delete exCtl[i];return}
+    try{const r=await askText(i,explPrompt(i),{...OPUS,effort:'high',signal:ctl.signal,onText:({text})=>{rec.text=text;if(mine())showEx(i)}});rec.text=r.text}
     catch(e){if(e?.code==='cancelled'){if(S.expl?.[i]===rec)delete S.expl[i]}else{noteDead(e);if(e?.text)rec.text=e.text;else rec.err=errText(e)}}
-    finally{delete ep[i];delete exCtl[i];save();showEx(i);if(i===S.idx&&!S.res[i]?.skip)ensureExpl(i+1)}
+    finally{delete E[i];if(exCtl[i]===ctl)delete exCtl[i];if(!mine())return;save();showEx(i);if(i===S.idx&&!S.res[i]?.skip)ensureExpl(i+1)}
   })();
 }
 
@@ -172,4 +172,4 @@ function math(el){
   if(!el||!MATHRE.test(el.textContent))return;
   loadKatex().then(()=>{if(el.isConnected&&window.renderMathInElement)window.renderMathInElement(el,KXOPT)}).catch(()=>{});
 }
-function mathAll(){document.querySelectorAll('.q span,#fbt,#gp,#gdt,.best,#fq,#ya,#ga,.pts,.ca,.cq,#ex,.ap').forEach(math)}
+function mathAll(){document.querySelectorAll('.q span,#fbt,#gp,#gdt,.rt,.best,#fq,#ya,#ga,.pts,.ca,.cq,#ex,.ap').forEach(math)}

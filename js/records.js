@@ -9,7 +9,7 @@ const allRecs=()=>recP.then(()=>inStore('readonly',st=>st.getAll(IDBKeyRange.bou
 function saveRec(o){
   if(!answered(o))return;
   if(!o.sid)o.sid=newId();
-  const sk=o.res.filter(r=>r?.skip).length,v={id:String(o.sid),at:sidTime(o.sid),title:o.title||'未命名',unit:o.unit||'',depth:DEPTH[o.depth].name,avg:avgOf(o),n:o.res.filter(r=>r?.rounds?.length).length,total:o.chunks.length-sk,md:recMd(o),done:o.phase==='done'&&nextOpen(o)<0};
+  const sk=o.res.filter(r=>r?.skip).length,v={id:String(o.sid),at:sidTime(o.sid),title:o.title||'未命名',unit:o.unit||'',depth:DEPTH[o.depth].name,avg:meanScore(o),n:o.res.filter(r=>r?.rounds?.length).length,total:o.chunks.length-sk,md:recMd(o),done:o.phase==='done'&&nextOpen(o)<0};
   recP=recP.then(()=>inStore('readwrite',st=>st.put(v,REC+v.id))).then(()=>cloudSoon(v)).catch(e=>{console.error(e);if(!recBad){recBad=true;toast('這個瀏覽器存不了紀錄,讀完請下載筆記。')}});
 }
 async function deleteRec(id){
@@ -50,11 +50,11 @@ const cloudReady=(async()=>{
     }
     (await allRecs()).forEach(cloudSoon);
     cPend.size?cloudFlush():cSay(cDone.size?'已同步到這個頁面的雲端資料庫,只有你看得到。':'');
-    if($('#log')||$('#lecs'))refreshLog();
+    await recImport();
   }catch(e){cErr(e)}
 })();
 
-/* ---------- the start-screen list: short records (history.js) joined with full records by id ---------- */
+/* ---------- records without an entry in the list of what has been read (history.js) get one ---------- */
 // "## 第 N 段(V 分)" sections of a record's Markdown, back to list items; for records that have no short record
 function mdItems(md){
   return String(md||'').split(/\n(?=## 第 )/).slice(1).map(sec=>{
@@ -62,17 +62,18 @@ function mdItems(md){
     return h?{k:+h[1]-1,v:+h[2],q:one((sec.match(/\*\*Q:\*\* (.+)/)||[])[1]),g:one((last.match(/^> 缺口:(.+)$/m)||[])[1])}:null;
   }).filter(Boolean);
 }
-async function histEntries(){
-  const log=loadLog(),recs=await allRecs().catch(()=>[]),by=new Map(recs.map(x=>[String(x.id),x])),seen=new Set();
-  const out=log.map(r=>{seen.add(String(r.id));const x=by.get(String(r.id));return {...r,md:x?.md||''}});
-  for(const x of recs){
-    if(seen.has(String(x.id)))continue;
-    const at=x.at||(/^\d{10,}$/.test(x.id)?+x.id:0);
-    out.push({id:x.id,at,title:x.title,unit:x.unit,items:mdItems(x.md),md:x.md,line:`${logDay(at)}・${DEPTH[x.depth]?.name||x.depth||''}・${x.n} / ${x.total} 段・理解 ${x.avg}`});
-  }
-  return out.sort((a,b)=>(b.at||0)-(a.at||0));
+let logged;const logReady=new Promise(ok=>{logged=ok});   // history.js has read its records
+let impP=Promise.resolve();
+const recImport=()=>impP=impP.then(recImport1,recImport1);   // one at a time, or a record would be listed twice
+async function recImport1(){
+  await logReady;
+  const recs=await allRecs().catch(()=>[]),have=new Set(LG.map(r=>String(r.id)));
+  const add=recs.filter(x=>!have.has(String(x.id))).map(x=>({id:String(x.id),at:x.at||0,title:x.title||'未命名',...(x.unit?{unit:x.unit}:{}),depth:Object.keys(DEPTH).find(k=>DEPTH[k].name===x.depth)||'',done:x.n||0,n:x.total||0,avg:x.avg||0,items:mdItems(x.md)}));
+  if(!add.length)return;
+  await ntx('readwrite',l=>{add.forEach(r=>l.put(r))});
+  LG=[...LG,...add].sort((a,b)=>b.at-a.at);showLog();
 }
-const pastRecs=async()=>(await histEntries()).map(r=>({id:r.id,title:r.title,unit:r.unit,gaps:r.items.map(x=>x.g).filter(Boolean)}));
+const pastRecs=async()=>{await logReady;await recImport().catch(e=>console.warn(e));return LG.map(r=>({id:r.id,title:r.title,unit:r.unit,gaps:r.items.map(x=>x.g).filter(Boolean)}))};
 
 /* ---------- download ---------- */
 async function downloadRec(r){

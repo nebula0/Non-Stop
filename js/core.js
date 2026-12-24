@@ -2,48 +2,92 @@
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const now=()=>performance.now();
-const KEY='feynman-read-v1', LAST='feynman-read-last';   // reading in progress; last finished summary
-const READ=30, GRACE=8, VGRACE=15, START_MAX=60, GMIN=3, GMAX=120, GPRE=[8,15,30];   // S.grace: seconds of stopping before the text is wiped; START_MAX: seconds without a first keystroke
-const okGrace=v=>Number.isInteger(v)&&v>=GMIN&&v<=GMAX;
-const graceOf=voice=>voice?Math.max(VGRACE,S.grace||GRACE):(S.grace||GRACE);
-const graceSec=()=>graceOf(S.voice);
-const RMIN=5, RMAX=1800, RPRE=[[0,'自動'],[30,'30 秒'],[60,'1 分'],[120,'2 分'],[180,'3 分'],[300,'5 分']];   // S.read: seconds of reading per chunk, 0 = automatic
+const KEY='feynman-read-v1', LAST='feynman-read-last', SAVER='feynman-read-head';   // reading in progress; last finished summary; who saved last
+const READ=30, GRACE=8, VGRACE=15;
+const THINK=60;     // seconds an empty answer box may stay empty
+const BACK_N=15;    // characters to type after a wipe to get the text back
+const GMIN=3, GMAX=120, okGrace=v=>Number.isInteger(v)&&(v===0||v>=GMIN&&v<=GMAX);   // S.grace: seconds of stopping before a wipe, 0 = never
+const RMIN=5, RMAX=1800, RPRE=[[0,'自動'],[30,'30 秒'],[60,'1 分'],[120,'2 分'],[180,'3 分'],[300,'5 分']];   // S.read: seconds of reading per chunk, 0 = by length
 const okRead=v=>Number.isInteger(v)&&(v===0||v>=RMIN&&v<=RMAX);
 const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFW='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const JSZ='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
 
 const DEPTH={
-  skim:{name:'略讀',ds:'論文只讀骨架:摘要、引言重點、問題定義、方法骨架、主要結果、結論,圖表也考;簡報照順序大段讀・寫 90 秒(30 秒後可提早交)・低於 50 分(主旨沒抓到)才追問 1 次',units:650,pages:4,write:90,early:30,fu:1,fuWrite:60,fuEarly:23,fuP:.25,reread:0,thresh:50,
+  skim:{name:'略讀',ds:'論文只讀骨架:摘要、引言重點、問題定義、方法骨架、主要結果、結論,圖表也考;簡報照順序大段讀・寫 {w}(30 秒後可提早交)・低於 50 分(主旨沒抓到)才追問 1 次',units:650,max:1600,pages:4,write:90,early:30,fu:1,fuWrite:60,fuEarly:23,fuP:.25,reread:0,thresh:50,
     guide:'只要抓住主旨,以及這段為什麼重要',rubric:'抓到主旨與重要性就可以給 80 分以上,不要求細節或機制'},
-  normal:{name:'正常',ds:'說出核心機制・寫 2 分鐘(45 秒後可提早交)・答不好追問 1 次',units:360,pages:2,write:120,early:45,fu:1,fuWrite:90,fuEarly:30,reread:0,thresh:80,
+  normal:{name:'正常',ds:'說出核心機制・寫 {w}(45 秒後可提早交)・答不好追問 1 次',units:360,max:1500,pages:2,write:120,early:45,fu:1,fuWrite:90,fuEarly:30,reread:0,thresh:80,
     guide:'主旨,以及支撐它的關鍵機制或論證',rubric:'主旨正確、說到關鍵機制或論證,且是用自己的話;漏掉關鍵機制最多 70 分'},
-  deep:{name:'精讀',ds:'小段落,機制、前提、限制都要講・寫 2 分半(1 分鐘後可提早交)・最多追問 2 次',units:200,pages:1,write:150,early:60,fu:2,fuWrite:120,fuEarly:45,reread:0,thresh:90,
+  deep:{name:'精讀',ds:'細讀重點章節,機制、前提、限制都要講・寫 {w}(1 分鐘後可提早交)・最多追問 2 次',units:360,max:800,pages:1,write:150,early:60,fu:2,fuWrite:120,fuEarly:45,reread:0,thresh:90,
     guide:'機制與因果、前提假設、限制,以及和前文的關係;細節也重要',rubric:'要說明機制與因果、指出前提或限制、最好能舉例或類比;只是複述原文用語不超過 70 分'}
 };
-const SAMPLE=`多數學生複習時會重讀課本或畫重點,因為讀第二遍時內容看起來很熟悉,讓人覺得自己已經學會了。然而「熟悉」和「能回想起來」是兩件不同的事。認知心理學把主動從記憶中提取資訊的練習稱為檢索練習(retrieval practice),而許多研究指出,檢索本身就是一種強化記憶的學習活動,而不只是檢查有沒有學會的工具。
+const SAMPLE=`你在站牌等了二十分鐘,一班公車都沒看到,結果同一條路線一次來了兩班。很多人以為是司機偷懶,或是班表沒排好。其實就算每班車都準時從起點出發,司機也都正常開,公車還是會自己慢慢靠在一起。關鍵在於:一班車在站牌要停多久,會受到它和前一班車的間隔影響。
 
-這種現象常被稱為測驗效應(testing effect)。典型的實驗會讓兩組人讀同一篇文章,一組接著再讀一次,另一組則在不看原文的情況下寫下記得的內容。馬上測驗時,重讀組的表現往往不差;但隔了幾天之後,做過檢索的那一組通常記得更多。重讀的好處來得快、去得也快,檢索的好處則比較持久。
+假設每十分鐘發一班車,而站牌平均每分鐘來一個人,那麼每班車到站時大約有十個人在等。現在有一班車被紅燈擋住,晚了兩分鐘,站牌就變成十二個人。多兩個人上車要多花一點時間,所以它離站時比原本更晚,到下一站時等的人又更多。晚到讓乘客變多,乘客變多又讓它更晚。這種把小偏差越放越大的循環,叫做正回饋(positive feedback)。
 
-一個常見的解釋是「必要難度」(desirable difficulties):當提取需要付出努力時,大腦會重建並強化通往這段記憶的線索,讓之後更容易再次找到它。因此,檢索時覺得吃力、甚至一時想不起來,並不代表方法失敗,反而可能正是學習發生的時候。
+跟在後面的那班車剛好相反。前車晚走,順便載走了一部分原本會搭後車的人,所以後車到站時等的人比較少,停一下就能開走。前車越來越慢,後車越來越快,兩班車的距離持續縮短,最後黏在一起。這時前車很擠,後車很空,而兩班車的前後都留下很長的空檔,下一批乘客又要等很久。
 
-不過,難度必須在可以克服的範圍內。如果材料完全沒讀懂,硬要回想只會帶來挫折與錯誤的記憶。所以實務上常搭配回饋:回想之後對照原文,找出遺漏或誤解,再試一次。費曼學習法的流程——讀、用自己的話解釋、找出卡住的地方、回頭補齊——本質上就是「檢索加回饋」的循環。`;
+常見的解法是讓太靠近前車的那班,在某幾站多停一下,等間隔拉開再走。這等於在循環裡加上一股往回拉的力量,偏差一出現就被修正,不會繼續放大。代價是車上的人要多等,整條路線也會慢一點。所以要在哪幾站停、停多久,是在「間隔平均」和「行車速度」之間取捨。另一種做法是讓落後的車跳過幾站來追上進度,但在那幾站等車的人就只能等下一班。`;
 
-const blank=()=>({phase:'setup',sid:'',depth:'normal',title:'',text:'',md:false,unit:'',file:null,blocks:null,perPage:false,layout:null,chunks:[],verdict:null,recall:null,prior:null,bg:null,work:0,brk:true,idx:0,res:[],wipes:0,lapses:0,away:0,idle:0,guard:true,spent:0,chars:0,streak:0,best:0,cw:false,ms:'',chat:{},expl:{},explain:true,voice:false,...prefs()});
+const WMULS=[1,1.5,2], GRACES=[GRACE,15,30,0], ASK_MAX=300;   // personal settings: writing time, seconds before a wipe (0 = never), length of the note to Claude
+const LANGS=[['zh-TW','繁體中文','繁體中文(台灣用語)'],['zh-CN','简体中文','简体中文'],['en','English','英文'],['ja','日本語','日文']];
+const MINS=[30,45,60];   // minutes for one sitting
+const SRC_MAX=9000;       // characters of a chunk that Claude reads
+const blank=()=>({phase:'setup',sid:'',depth:'normal',mins:60,sess:0,sel:null,scope:null,had:null,at:0,title:'',text:'',md:false,unit:'',past:null,file:null,blocks:null,perPage:false,layout:null,chunks:[],verdict:null,recall:null,pending:null,prior:null,bg:null,work:0,brk:true,idx:0,res:[],wipes:0,saves:0,lapses:0,away:0,idle:0,guard:true,spent:0,chars:0,streak:0,best:0,cw:false,ms:'',chat:{},expl:{},explain:true,voice:false,ask:'',wmul:1,grace:GRACE,read:0,lang:'zh-TW',...prefs()});
 let S=blank();
 let PDF=null, T=null, W=null, qp={}, gradeCtl=null, quitArm=-1e9;
-const D=()=>DEPTH[S.depth];
+// the chosen depth, with the reader's own writing time
+const D=()=>{const d=DEPTH[S.depth],m=S.wmul||1;return m===1?d:{...d,write:d.write*m,fuWrite:d.fuWrite*m}};
+const durText=s=>s<120?`${s} 秒`:`${Math.floor(s/60)} 分${s%60===30?'半':s%60?` ${s%60} 秒`:'鐘'}`;
+const dsText=()=>D().ds.replace('{w}',durText(D().write));
 
 /* ---------- storage ---------- */
-function prefs(){try{const o=JSON.parse(localStorage.getItem('feynman-read-prefs')||'{}');return{...(DEPTH[o.depth]?{depth:o.depth}:{}),...(typeof o.explain==='boolean'?{explain:o.explain}:{}),...(typeof o.voice==='boolean'?{voice:o.voice}:{}),...(typeof o.brk==='boolean'?{brk:o.brk}:{}),...(typeof o.guard==='boolean'?{guard:o.guard}:{}),...(okRead(o.read)?{read:o.read}:{}),...(okGrace(o.grace)?{grace:o.grace}:{})}}catch{return{}}}
-function savePrefs(){try{localStorage.setItem('feynman-read-prefs',JSON.stringify({depth:S.depth,explain:S.explain,voice:S.voice,brk:S.brk,guard:S.guard,read:S.read,grace:S.grace}))}catch{}}
+function prefs(){try{return cleanPrefs(JSON.parse(localStorage.getItem('feynman-read-prefs')||'{}'))}catch{return{}}}
+function cleanPrefs(o){return{...(typeof o.ask==='string'?{ask:o.ask.slice(0,ASK_MAX)}:{}),...(WMULS.includes(o.wmul)?{wmul:o.wmul}:{}),...(okGrace(o.grace)?{grace:o.grace}:{}),...(okRead(o.read)?{read:o.read}:{}),...(LANGS.some(l=>l[0]===o.lang)?{lang:o.lang}:{}),...(DEPTH[o.depth]?{depth:o.depth}:{}),...(MINS.includes(o.mins)?{mins:o.mins}:{}),...(typeof o.explain==='boolean'?{explain:o.explain}:{}),...(typeof o.voice==='boolean'?{voice:o.voice}:{}),...(typeof o.brk==='boolean'?{brk:o.brk}:{}),...(typeof o.guard==='boolean'?{guard:o.guard}:{})}}
+function savePrefs(){try{localStorage.setItem('feynman-read-prefs',JSON.stringify({depth:S.depth,mins:S.mins,explain:S.explain,voice:S.voice,brk:S.brk,guard:S.guard,ask:S.ask,wmul:S.wmul,grace:S.grace,read:S.read,lang:S.lang}))}catch{}}
 // a finished summary moves to LAST so it can be opened again. viewing = LAST was opened from the start screen, so KEY may hold another reading
 let viewing=false;
-const answered=o=>!!o?.res?.some(r=>r?.rounds?.length);
+// pending: an answer that was handed in but has no grade yet. n = rounds that chunk had then, so a graded one no longer counts
+const pendingOf=o=>{const p=o?.pending;return p&&(o.res?.[p.k]?.rounds?.length||0)===p.n?p:null};
+const answered=o=>!!(o?.res?.some(r=>r?.rounds?.length)||pendingOf(o));
+// explanations can be asked for again, so they go first when the browser is full
+// for replies that arrive late: true while the reading they were asked for is still the open one
+const mineOf=()=>{const o=S,id=S.sid;return()=>S===o&&S.sid===id&&S.phase!=='setup'};
+function put(key){
+  for(const v of [()=>S,()=>({...S,expl:{}})])try{localStorage.setItem(key,JSON.stringify(v()));return true}catch{}
+  return false;
+}
+const readKey=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}};
+/* The same reading can be open in two tabs. SAVER says which tab saved last; a tab that finds a newer save takes over its answers first */
+const TAB=newTab();let seen=0;
+function newTab(){return Math.random().toString(36).slice(2)}
+const behind=()=>{const h=readKey(SAVER);return !!(h&&S.sid&&h.sid===S.sid&&h.tab!==TAB&&h.n!==seen)};
+const stored=sid=>[KEY,LAST].map(readKey).find(o=>o?.sid===sid)||null;
+function mergeIn(o){
+  if(!o)return;
+  const n=r=>r?.rounds?.length||0;
+  (o.res||[]).forEach((r,k)=>{if(r&&(n(r)>n(S.res[k])||!S.res[k]))S.res[k]=r});
+  for(const k in o.chat||{})if((o.chat[k]?.length||0)>(S.chat[k]?.length||0))S.chat[k]=o.chat[k];
+  for(const k of ['wipes','saves','lapses','away','idle','spent','chars','best'])S[k]=Math.max(S[k]||0,o[k]||0);
+  if(!pendingOf(S))S.pending=pendingOf(o)?o.pending:null;
+}
 function save(){
-  const v=JSON.stringify(S);
-  if(S.phase==='done'&&answered(S)){try{localStorage.setItem(LAST,v);if(!viewing)localStorage.removeItem(KEY);return}catch{if(viewing)return}}
-  try{localStorage.setItem(KEY,v)}catch{}
+  if(S.phase==='setup')return;   // the start screen is not a reading: writing it would erase the one that was just left
+  if(!viewing&&behind())mergeIn(stored(S.sid));
+  const done=S.phase==='done'&&answered(S);S.at=Date.now();
+  // another tab started something else meanwhile: put that aside instead of writing over it
+  if(!done&&!viewing&&readKey(SAVER)?.sid!==S.sid){const k=loadSaved();if(k?.sid&&k.sid!==S.sid)park(k).catch(e=>console.error(e))}
+  let ok=put(done?LAST:KEY);
+  if(done&&!viewing){
+    const k=readKey(KEY),mine=k&&(k.sid||S.sid)===S.sid;   // never drop another reading
+    if(mine)localStorage.removeItem(KEY);
+    if(!ok&&mine)ok=put(LAST)||put(KEY);
+  }
+  if(viewing)return;
+  try{const n=(readKey(SAVER)?.n||0)+1;localStorage.setItem(SAVER,JSON.stringify({sid:S.sid,tab:TAB,n}));seen=n}catch{}
+  if(ok&&(done||PK.some(x=>x.sid===S.sid)))pDel(S.sid);   // it has its own place again
+  storeWarn('main',!ok);
+  keepNotes(S);
 }
 function loadLast(){
   const get=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}};
