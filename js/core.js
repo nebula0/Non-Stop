@@ -31,9 +31,10 @@ const SAMPLE=`你在站牌等了二十分鐘,一班公車都沒看到,結果同�
 
 const WMULS=[1,1.5,2], GRACES=[GRACE,15,30,0], ASK_MAX=300;   // personal settings: writing time, seconds before a wipe (0 = never), length of the note to Claude
 const LANGS=[['zh-TW','繁體中文','繁體中文(台灣用語)'],['zh-CN','简体中文','简体中文'],['en','English','英文'],['ja','日本語','日文']];
+const THEMES=[['auto','自動'],['light','淺色'],['dark','深色']];   // S.theme: auto = as claude.ai or the system shows it
 const MINS=[30,45,60];   // minutes for one sitting
 const SRC_MAX=9000;       // characters of a chunk that Claude reads
-const blank=()=>({phase:'setup',sid:'',depth:'normal',mins:60,sess:0,sel:null,scope:null,had:null,at:0,title:'',text:'',md:false,unit:'',past:null,file:null,blocks:null,perPage:false,layout:null,chunks:[],verdict:null,recall:null,pending:null,prior:null,bg:null,work:0,brk:true,idx:0,res:[],wipes:0,saves:0,lapses:0,away:0,idle:0,guard:true,spent:0,chars:0,streak:0,best:0,cw:false,ms:'',chat:{},expl:{},explain:true,voice:false,ask:'',wmul:1,grace:GRACE,read:0,lang:'zh-TW',...prefs()});
+const blank=()=>({phase:'setup',sid:'',depth:'normal',mins:60,sess:0,sel:null,scope:null,had:null,at:0,title:'',text:'',md:false,unit:'',past:null,file:null,blocks:null,perPage:false,layout:null,chunks:[],verdict:null,recall:null,pending:null,prior:null,bg:null,work:0,brk:true,idx:0,res:[],wipes:0,saves:0,lapses:0,away:0,idle:0,guard:true,spent:0,chars:0,streak:0,best:0,cw:false,ms:'',chat:{},expl:{},explain:true,voice:false,ask:'',wmul:1,grace:GRACE,read:0,lang:'zh-TW',theme:'auto',...prefs()});
 let S=blank();
 let PDF=null, T=null, W=null, qp={}, gradeCtl=null, quitArm=-1e9;
 // the chosen depth, with the reader's own writing time
@@ -43,8 +44,15 @@ const dsText=()=>D().ds.replace('{w}',durText(D().write));
 
 /* ---------- storage ---------- */
 function prefs(){try{return cleanPrefs(JSON.parse(localStorage.getItem('feynman-read-prefs')||'{}'))}catch{return{}}}
-function cleanPrefs(o){return{...(typeof o.ask==='string'?{ask:o.ask.slice(0,ASK_MAX)}:{}),...(WMULS.includes(o.wmul)?{wmul:o.wmul}:{}),...(okGrace(o.grace)?{grace:o.grace}:{}),...(okRead(o.read)?{read:o.read}:{}),...(LANGS.some(l=>l[0]===o.lang)?{lang:o.lang}:{}),...(DEPTH[o.depth]?{depth:o.depth}:{}),...(MINS.includes(o.mins)?{mins:o.mins}:{}),...(typeof o.explain==='boolean'?{explain:o.explain}:{}),...(typeof o.voice==='boolean'?{voice:o.voice}:{}),...(typeof o.brk==='boolean'?{brk:o.brk}:{}),...(typeof o.guard==='boolean'?{guard:o.guard}:{})}}
-function savePrefs(){try{localStorage.setItem('feynman-read-prefs',JSON.stringify({depth:S.depth,mins:S.mins,explain:S.explain,voice:S.voice,brk:S.brk,guard:S.guard,ask:S.ask,wmul:S.wmul,grace:S.grace,read:S.read,lang:S.lang}))}catch{}}
+function cleanPrefs(o){return{...(typeof o.ask==='string'?{ask:o.ask.slice(0,ASK_MAX)}:{}),...(WMULS.includes(o.wmul)?{wmul:o.wmul}:{}),...(okGrace(o.grace)?{grace:o.grace}:{}),...(okRead(o.read)?{read:o.read}:{}),...(LANGS.some(l=>l[0]===o.lang)?{lang:o.lang}:{}),...(THEMES.some(t=>t[0]===o.theme)?{theme:o.theme}:{}),...(DEPTH[o.depth]?{depth:o.depth}:{}),...(MINS.includes(o.mins)?{mins:o.mins}:{}),...(typeof o.explain==='boolean'?{explain:o.explain}:{}),...(typeof o.voice==='boolean'?{voice:o.voice}:{}),...(typeof o.brk==='boolean'?{brk:o.brk}:{}),...(typeof o.guard==='boolean'?{guard:o.guard}:{})}}
+function savePrefs(){try{localStorage.setItem('feynman-read-prefs',JSON.stringify({depth:S.depth,mins:S.mins,explain:S.explain,voice:S.voice,brk:S.brk,guard:S.guard,ask:S.ask,wmul:S.wmul,grace:S.grace,read:S.read,lang:S.lang,theme:S.theme}))}catch{}}
+// light or dark for the whole page; a PDF is always read on light, as its pages are white. The stored choice wins over the one inside an older reading
+function applyTheme(){
+  const R=document.documentElement,pdf=S.file?.kind==='pdf',t=pdf?'light':prefs().theme||S.theme;
+  R.classList.toggle('paper',pdf);
+  if(t==='light'||t==='dark')R.style.setProperty('color-scheme',t,'important');else R.style.removeProperty('color-scheme');
+}
+applyTheme();   // before the first screen is drawn
 // a finished summary moves to LAST so it can be opened again. viewing = LAST was opened from the start screen, so KEY may hold another reading
 let viewing=false;
 // pending: an answer that was handed in but has no grade yet. n = rounds that chunk had then, so a graded one no longer counts

@@ -3,9 +3,7 @@
 function chunkScore(r){if(!r?.rounds?.length)return null;return Math.round(r.rounds.reduce((s,x)=>s+x.score,0)/r.rounds.length)}
 const FIN=['done','recall','rgrade','rfb'];
 function pips(){
-  const pdf=S.file?.kind==='pdf',R=document.documentElement;
-  R.classList.toggle('paper',pdf);
-  if(pdf)R.style.setProperty('color-scheme','light','important');else R.style.removeProperty('color-scheme');
+  applyTheme();
   $('#quit').hidden=['setup','done'].includes(S.phase);
   const box=$('#pips');
   if(S.phase==='setup'||!S.chunks.length){box.innerHTML='';return}

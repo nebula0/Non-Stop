@@ -1,6 +1,6 @@
 /* Non-stop · personal settings: what to tell Claude, how much pressure, which language. Kept in this browser with the other preferences; can be copied to someone else as text */
-const MY=['explain','voice','brk','guard','ask','wmul','grace','read','lang'];   // the values themselves are checked in core.js, cleanPrefs()
-const MY_BASE={explain:true,voice:false,brk:true,guard:true,ask:'',wmul:1,grace:GRACE,read:0,lang:'zh-TW'};
+const MY=['explain','voice','brk','guard','ask','wmul','grace','read','lang','theme'];   // the values themselves are checked in core.js, cleanPrefs()
+const MY_BASE={explain:true,voice:false,brk:true,guard:true,ask:'',wmul:1,grace:GRACE,read:0,lang:'zh-TW',theme:'auto'};
 const MY_TAG='Non-stop 設定';
 const wmulName=v=>v===1?'標準':`${v} 倍`, graceName=v=>v?`${v} 秒`:'不清空', langOf=k=>LANGS.find(l=>l[0]===k)||LANGS[0];
 // seconds without typing before the text is wiped; 0 = never
@@ -19,7 +19,7 @@ function ownNote(kind){
 }
 
 /* ---------- start screen ---------- */
-const mySum=()=>[S.explain?'':'不附解釋',S.voice?'語音模式':'',S.brk?'':'不休息',S.guard?'':'不防掛機',S.ask?.trim()?'有給 Claude 的要求':'',S.wmul!==1?`作答時間 ${wmulName(S.wmul)}`:'',S.grace!==GRACE?(S.grace?`停 ${S.grace} 秒清空`:'不清空'):'',S.read?`每段讀 ${S.read} 秒`:'',S.lang!=='zh-TW'?langOf(S.lang)[1]:''].filter(Boolean).join('、');
+const mySum=()=>[S.explain?'':'不附解釋',S.voice?'語音模式':'',S.brk?'':'不休息',S.guard?'':'不防掛機',S.ask?.trim()?'有給 Claude 的要求':'',S.wmul!==1?`作答時間 ${wmulName(S.wmul)}`:'',S.grace!==GRACE?(S.grace?`停 ${S.grace} 秒清空`:'不清空'):'',S.read?`每段讀 ${S.read} 秒`:'',S.lang!=='zh-TW'?langOf(S.lang)[1]:'',S.theme!=='auto'?THEMES.find(t=>t[0]===S.theme)?.[1]:''].filter(Boolean).join('、');
 const mySeg=(id,label,opts,v)=>`<p class="fl" id="${id}l">${label}</p><div class="seg${opts.length>3?' n4':''}" id="${id}" role="radiogroup" aria-labelledby="${id}l">${opts.map(([k,n])=>`<button role="radio" data-v="${k}" aria-checked="${k===v}">${n}</button>`).join('')}</div>`;
 const MY_CHK=[['exo','explain','每段附上 Claude 的解釋(Opus,簡明寫法)'],['vo0','voice','語音模式:用系統聽寫回答,自動校正術語'],['bk0','brk','每專心 20 分鐘,休息 60 秒(不離開頁面)'],['gd0','guard','看回饋時防掛機:太久沒動靜會提醒,再不動就扣專注度']];
 const myNum=(id,k,min,max,step,pre)=>`<label class="row opt">自訂 <input id="${id}" type="number" inputmode="numeric" min="${min}" max="${max}" step="${step}" value="${pre.includes(S[k])?'':S[k]}"> 秒(${min} 到 ${max})</label>`;
@@ -27,6 +27,8 @@ let myOpen=false;
 function showMy(){
   const el=$('#mybox');if(!el)return;
   el.innerHTML=`<details class="secs my"${myOpen?' open':''}><summary>設定<span class="small" id="mysum"></span></summary>
+   ${mySeg('mytheme','外觀',THEMES,S.theme)}
+   <p class="small">「自動」跟著 claude.ai 或系統。讀 PDF 時固定用淺色。</p>
    ${MY_CHK.map(([id,k,t])=>`<label class="row chk nowrap"><input id="${id}" type="checkbox"${S[k]?' checked':''}> ${t}</label>`).join('')}
    <label class="fl" for="myask">給 Claude 的要求</label>
    <textarea id="myask" rows="3" maxlength="${ASK_MAX}" placeholder="例如:我是大三學生,沒學過機率。多考方法為什麼有效,例子用日常生活。">${esc(S.ask)}</textarea>
@@ -45,8 +47,8 @@ function showMy(){
   const d=el.firstChild;d.ontoggle=()=>{myOpen=d.open};
   MY_CHK.forEach(([id,k])=>{$('#'+id).onchange=e=>{S[k]=e.target.checked;myChanged();if(k==='voice'&&S.voice)loadCC().catch(()=>{})}});
   $('#myask').oninput=e=>{S.ask=e.target.value;myChanged()};
-  for(const [id,k] of [['mywmul','wmul'],['mygrace','grace'],['myread','read'],['mylang','lang']])document.querySelectorAll(`#${id} button`).forEach(b=>b.onclick=()=>{
-    S[k]=k==='lang'?b.dataset.v:+b.dataset.v;document.querySelectorAll(`#${id} button`).forEach(x=>x.setAttribute('aria-checked',x===b));const c={grace:'#mygs',read:'#myrs'}[k];if(c)$(c).value='';myChanged()});
+  for(const [id,k] of [['mywmul','wmul'],['mygrace','grace'],['myread','read'],['mylang','lang'],['mytheme','theme']])document.querySelectorAll(`#${id} button`).forEach(b=>b.onclick=()=>{
+    S[k]=k==='lang'||k==='theme'?b.dataset.v:+b.dataset.v;document.querySelectorAll(`#${id} button`).forEach(x=>x.setAttribute('aria-checked',x===b));const c={grace:'#mygs',read:'#myrs'}[k];if(c)$(c).value='';myChanged()});
   // a custom number: used while typing as soon as it is in range, corrected on leaving the box
   for(const [id,k,seg,min,max] of [['mygs','grace','mygrace',GMIN,GMAX],['myrs','read','myread',RMIN,RMAX]]){
     const set=v=>{S[k]=v;document.querySelectorAll(`#${seg} button`).forEach(x=>x.setAttribute('aria-checked',+x.dataset.v===v));myChanged()};
@@ -71,7 +73,7 @@ function showMy(){
 function mySet(o){Object.assign(S,MY_BASE,o);myOpen=true;myChanged();showMy();$('#mybox summary').focus({preventScroll:true})}
 function myShow(){const s=mySum();$('#mysum').textContent=s?`・${s}`:'';$('#myreset').hidden=!s}
 // other parts of the start screen say these numbers too
-function myChanged(){savePrefs();myShow();const l=$('#lede');if(l)l.textContent=ledeText();$('#dds').textContent=dsText();updEst();qTimes()}
+function myChanged(){savePrefs();applyTheme();myShow();const l=$('#lede');if(l)l.textContent=ledeText();$('#dds').textContent=dsText();updEst();qTimes()}
 const myText=()=>`${MY_TAG}\n${JSON.stringify(Object.fromEntries(MY.map(k=>[k,S[k]])),null,1)}`;
 // only known settings with allowed values are taken from pasted text
 function myParse(t){
